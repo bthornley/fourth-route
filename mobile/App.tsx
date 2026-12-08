@@ -247,6 +247,9 @@ export default function App() {
               <TouchableOpacity onPress={() => navigate('/lockdown')}>
                 <Text style={[styles.footerLink, { color: '#4ade80' }]}>🛡️ Lockdown</Text>
               </TouchableOpacity>
+              <TouchableOpacity onPress={() => Linking.openURL('https://www.fourthroute.org/slnt')}>
+                <Text style={[styles.footerLink, { color: '#38bdf8' }]}>📵 SLNT®</Text>
+              </TouchableOpacity>
               <TouchableOpacity onPress={() => Linking.openURL('https://ko-fi.com/fourthroute')}>
                 <Text style={[styles.footerLink, { color: '#E8C97A' }]}>☕ Donate</Text>
               </TouchableOpacity>
