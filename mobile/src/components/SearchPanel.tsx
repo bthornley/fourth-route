@@ -864,26 +864,28 @@ export function SearchPanel({
         </View>
       )}
 
-      <View style={styles.btnRow}>
-        <TouchableOpacity
-          style={[styles.goBtn, !canRoute && styles.goBtnOff, hasRoute && { flex: 1, marginRight: 8 }]}
-          onPress={handleGo}
-          disabled={loading || !canRoute}
-        >
-          {loading
-            ? <ActivityIndicator color="#fff" />
-            : <Text style={styles.goBtnText}>{canRoute ? 'Route →' : 'Pick origin & destination'}</Text>
-          }
-        </TouchableOpacity>
-        {hasRoute && (
+      {(canRoute || hasRoute || loading) && (
+        <View style={styles.btnRow}>
           <TouchableOpacity
-            style={styles.clearRouteBtn}
-            onPress={handleClear}
+            style={[styles.goBtn, !canRoute && styles.goBtnOff, hasRoute && { flex: 1, marginRight: 8 }]}
+            onPress={handleGo}
+            disabled={loading || !canRoute}
           >
-            <Text style={styles.clearRouteBtnText}>✕ Clear Route</Text>
+            {loading
+              ? <ActivityIndicator color="#fff" />
+              : <Text style={styles.goBtnText}>Route →</Text>
+            }
           </TouchableOpacity>
-        )}
-      </View>
+          {hasRoute && (
+            <TouchableOpacity
+              style={styles.clearRouteBtn}
+              onPress={handleClear}
+            >
+              <Text style={styles.clearRouteBtnText}>✕ Clear Route</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
 
       {/* Minimize / Browse Map Link */}
       <TouchableOpacity
