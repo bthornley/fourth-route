@@ -268,8 +268,20 @@ function shortLabel(r?: GeoResult | null): string {
   return main;
 }
 
+function localBiasBbox(geo: GeoResult | null, fallbackBbox: string, radiusDeg = 1.2): string {
+  if (!geo) return fallbackBbox;
+  const lat = parseFloat(geo.lat);
+  const lon = parseFloat(geo.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return fallbackBbox;
+  const minLon = Math.max(-180, lon - radiusDeg).toFixed(4);
+  const minLat = Math.max(-90, lat - radiusDeg).toFixed(4);
+  const maxLon = Math.min(180, lon + radiusDeg).toFixed(4);
+  const maxLat = Math.min(90, lat + radiusDeg).toFixed(4);
+  return `${minLon},${minLat},${maxLon},${maxLat}`;
+}
+
 // ── Nominatim autocomplete with race-condition cancellation & faster debounce ──
-function useGeocoder(query: string, bbox: string): { results: GeoResult[]; loading: boolean } {
+function useGeocoder(query: string, bbox: string, enabled = true): { results: GeoResult[]; loading: boolean } {
   const [results, setResults] = useState<GeoResult[]>([]);
   const [loading, setLoading] = useState(false);
   const timer = useRef<any>(null);
@@ -277,7 +289,14 @@ function useGeocoder(query: string, bbox: string): { results: GeoResult[]; loadi
 
   useEffect(() => {
     const q = query.trim();
+    if (!enabled) {
+      clearTimeout(timer.current);
+      if (abortCtrl.current) abortCtrl.current.abort();
+      setLoading(false);
+      return;
+    }
     if (q.length < 2) {
+      clearTimeout(timer.current);
       if (abortCtrl.current) abortCtrl.current.abort();
       setResults([]);
       setLoading(false);
@@ -308,7 +327,7 @@ function useGeocoder(query: string, bbox: string): { results: GeoResult[]; loadi
     return () => {
       clearTimeout(timer.current);
     };
-  }, [query, bbox]);
+  }, [query, bbox, enabled]);
 
   return { results, loading };
 }
@@ -322,7 +341,7 @@ function LocationInput({
   bbox: string; rightAction?: React.ReactNode;
 }) {
   const [focused, setFocused] = useState(false);
-  const { results, loading } = useGeocoder(value, bbox);
+  const { results, loading } = useGeocoder(value, bbox, focused);
   const showDrop = focused && results.length > 0;
 
   return (
@@ -479,6 +498,10 @@ export function SearchPanel({
   }, [stateSearchQuery]);
 
   const bbox = STATE_CONFIG[selectedState]?.bbox || STATE_CONFIG.all.bbox;
+  // When State is 'all', softly bias the sibling input (~1.2 deg) toward whichever endpoint is already picked
+  // so unqualified queries like "232 Amherst" prefer nearby CA matches over unrelated out-of-state towns.
+  const originBbox = selectedState === 'all' ? localBiasBbox(dest, bbox) : bbox;
+  const destBbox = selectedState === 'all' ? localBiasBbox(origin, bbox) : bbox;
   const handleStateSelect = (s: StateKey) => {
     setSelectedState(s);
     onStateChange(s);
@@ -710,7 +733,7 @@ export function SearchPanel({
           if (hasRoute) onClear();
         }}
         zIndex={20}
-        bbox={bbox}
+        bbox={originBbox}
         rightAction={
           <TouchableOpacity
             style={styles.gpsBtnInline}
@@ -744,7 +767,7 @@ export function SearchPanel({
           if (hasRoute) onClear();
         }}
         zIndex={19}
-        bbox={bbox}
+        bbox={destBbox}
       />
 
       {locError && (
