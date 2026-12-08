@@ -769,9 +769,7 @@ export function SearchPanel({
           activeOpacity={0.7}
         >
           <Text style={styles.optsToggleText}>
-            {showOpts
-              ? '▲ Hide options'
-              : `⚙️ ${VEHICLE_PROFILES[vehicle].emoji} ${radiusM}m${avoidEnforcement ? ' · Avoid All' : ''} ▾`}
+            {showOpts ? '▲ Hide options' : 'Advanced options ▾'}
           </Text>
         </TouchableOpacity>
       </View>
