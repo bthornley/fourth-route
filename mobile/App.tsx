@@ -16,6 +16,7 @@ import { track } from '@vercel/analytics';
 import { AboutPage } from './src/pages/AboutPage';
 import { LockdownPage } from './src/pages/LockdownPage';
 import { PortalsPage } from './src/pages/PortalsPage';
+import { EvidencePage } from './src/pages/EvidencePage';
 import { PrivacyPolicy } from './src/pages/PrivacyPolicy';
 import { TermsOfService } from './src/pages/TermsOfService';
 import { ContactPage } from './src/pages/ContactPage';
@@ -126,6 +127,7 @@ export default function App() {
   }
   if (path === '/about') return <><AboutPage navigate={navigate} /><Analytics /><SpeedInsights /></>;
   if (path === '/portals') return <><PortalsPage navigate={navigate} /><Analytics /><SpeedInsights /></>;
+  if (path === '/evidence') return <><EvidencePage navigate={navigate} /><Analytics /><SpeedInsights /></>;
   if (path === '/lockdown' || path === '/tools' || path === '/links') {
     return <><LockdownPage navigate={navigate} /><Analytics /><SpeedInsights /></>;
   }
@@ -244,6 +246,9 @@ export default function App() {
               <TouchableOpacity onPress={() => navigate('/portals')}>
                 <Text style={[styles.footerLink, { color: '#60a5fa' }]}>📊 Portals</Text>
               </TouchableOpacity>
+              <TouchableOpacity onPress={() => navigate('/evidence')}>
+                <Text style={[styles.footerLink, { color: '#c084fc' }]}>🔎 Evidence</Text>
+              </TouchableOpacity>
               <TouchableOpacity onPress={() => navigate('/lockdown')}>
                 <Text style={[styles.footerLink, { color: '#4ade80' }]}>🛡️ Lockdown</Text>
               </TouchableOpacity>
@@ -358,14 +363,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
     alignItems: 'center',
   },
   footerLink: {
     color: '#cbd5e1',
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '600',
-    paddingHorizontal: 8,
+    paddingHorizontal: 6.5,
     paddingVertical: 4,
     backgroundColor: 'rgba(13,13,30,0.84)',
     borderRadius: 8,

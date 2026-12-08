@@ -629,3 +629,177 @@ export async function fetchEnforcementFeed(params: {
   if (!res.ok) throw new Error(`Enforcement feed fetch failed (${res.status})`);
   return res.json();
 }
+
+export interface Sb34AlertItem {
+  slug: string;
+  agency_name: string;
+  city?: string | null;
+  county?: string | null;
+  state: string;
+  portal_url?: string | null;
+  total_cameras?: number | null;
+  data_retention?: number | null;
+  organization_count: number;
+  public_search_audit?: boolean | null;
+  out_of_state_count: number;
+  federal_count: number;
+  sample_out_of_state: string[];
+  sample_federal: string[];
+  statute: string;
+}
+
+export interface RetentionOverrunItem {
+  slug: string;
+  agency_name: string;
+  city?: string | null;
+  county?: string | null;
+  state: string;
+  portal_url?: string | null;
+  total_cameras?: number | null;
+  data_retention: number;
+  organization_count?: number | null;
+  public_search_audit?: boolean | null;
+  retention_cap_days: number;
+  statute_or_vote: string;
+  statute_headline: string;
+}
+
+export interface UnauditedHighReachItem {
+  slug: string;
+  agency_name: string;
+  city?: string | null;
+  county?: string | null;
+  state: string;
+  portal_url?: string | null;
+  total_cameras?: number | null;
+  data_retention?: number | null;
+  organization_count?: number | null;
+  vehicles_captured?: number | null;
+  public_search_audit?: boolean | null;
+}
+
+export interface ComplianceFeedResponse {
+  summary: {
+    sb34_cross_border_count: number;
+    retention_overruns_count: number;
+    unaudited_high_reach_count: number;
+    calibration_gaps_count: number;
+  };
+  sb34_alerts: Sb34AlertItem[];
+  retention_overruns: RetentionOverrunItem[];
+  unaudited_high_reach: UnauditedHighReachItem[];
+  calibration_gaps: EnforcementProgramRecord[];
+}
+
+export async function fetchComplianceFeed(params: { state?: string } = {}): Promise<ComplianceFeedResponse> {
+  const qs = new URLSearchParams();
+  if (params.state) qs.set('state', params.state);
+  const res = await fetch(`${API_BASE}/compliance/feed?${qs.toString()}`);
+  if (!res.ok) throw new Error(`Compliance feed fetch failed (${res.status})`);
+  return res.json();
+}
+
+export interface RetailBrandRecord {
+  brand_key: string;
+  brand_name: string;
+  camera_count: number;
+  vendors: string[];
+  states_count: number;
+  states: string[];
+  top_cities: { city: string; count: number }[];
+  samples: { id: number; lat: number; lon: number; city?: string | null; state?: string; operator?: string | null }[];
+}
+
+export interface RetailFeedResponse {
+  summary: {
+    total_private_cameras: number;
+    brands_count: number;
+    states_count: number;
+    hoa_cameras_count: number;
+  };
+  brands: RetailBrandRecord[];
+  by_state: { state: string; count: number }[];
+}
+
+export async function fetchRetailFeed(params: { state?: string; limit?: number } = {}): Promise<RetailFeedResponse> {
+  const qs = new URLSearchParams();
+  if (params.state) qs.set('state', params.state);
+  if (params.limit) qs.set('limit', String(params.limit));
+  const res = await fetch(`${API_BASE}/retail/feed?${qs.toString()}`);
+  if (!res.ok) throw new Error(`Retail feed fetch failed (${res.status})`);
+  return res.json();
+}
+
+export interface EvidenceCameraRecord {
+  id: number;
+  lat: number;
+  lon: number;
+  camera_category: CameraCategory;
+  operator?: string | null;
+  distance_m: number;
+  direction?: number | null;
+  enforcement_rule?: string | null;
+  fine_range?: string | null;
+  retention_summary?: string | null;
+  status_label?: string | null;
+  jurisdiction_name?: string | null;
+  state?: string | null;
+  city?: string | null;
+  agency_slug?: string | null;
+  display_agency_name?: string | null;
+  portal_public_search_audit?: boolean | null;
+  portal_retention_days?: number | null;
+  is_private_foia_exempt: boolean;
+}
+
+export interface EvidenceAgencySummary {
+  slug: string;
+  agency_name: string;
+  state?: string | null;
+  city?: string | null;
+  county?: string | null;
+  portal_url?: string | null;
+  data_retention?: number | null;
+  public_search_audit?: boolean | null;
+  organization_count?: number | null;
+  sb34_out_of_state_count?: number;
+  sb34_federal_count?: number;
+}
+
+export interface EvidenceLookupResponse {
+  lat: number;
+  lon: number;
+  radius_m: number;
+  summary: {
+    total_cameras: number;
+    alpr_count: number;
+    speed_count: number;
+    red_light_count: number;
+    private_foia_exempt_count: number;
+    agencies_count: number;
+    unaudited_portals_count: number;
+    lawsuits_count: number;
+    incidents_count: number;
+    foia_releases_count: number;
+    contracts_count: number;
+  };
+  cameras: EvidenceCameraRecord[];
+  agencies: EvidenceAgencySummary[];
+  enforcement_programs: EnforcementProgramRecord[];
+  actions: AgencyActionRecord[];
+  contracts: AgencyContractRecord[];
+  incidents: AgencyIncidentRecord[];
+  federal_awards: FederalAwardRecord[];
+  foia_requests: AgencyFoiaRequestRecord[];
+  court_cases: AgencyCourtCaseRecord[];
+}
+
+export async function lookupEvidence(lat: number, lon: number, radiusM = 800): Promise<EvidenceLookupResponse> {
+  const res = await fetch(`${API_BASE}/evidence/lookup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lat, lon, radius_m: radiusM }),
+  });
+  if (!res.ok) throw new Error(`Evidence lookup failed (${res.status})`);
+  return res.json();
+}

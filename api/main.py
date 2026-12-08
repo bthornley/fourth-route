@@ -959,6 +959,593 @@ def get_enforcement_feed(
     }
 
 
+_NON_CA_STATES = (
+    "AL|AK|AZ|AR|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|"
+    "NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC"
+)
+_STRICT_OUT_STATE_RE = re.compile(
+    rf"(?:,\s*|\s)({_NON_CA_STATES})\s+(?:PD|SO|DPS|HP|SP|DA|Police|Sheriff|"
+    r"Highway Patrol|State Police|Marshals|Constable|Task Force|Univ|College)\b"
+)
+_FEDERAL_PARTNER_RE = re.compile(
+    r"\b(FBI|DHS|CBP|ICE|HSI|DEA|ATF|USMS|USSS|USCG|DOJ|U\.S\.|Federal|"
+    r"Border Patrol|Postal Inspection|NCIS|HIDTA|Regional Intel|Fusion)\b",
+    re.I,
+)
+_CA_COUNTY_FALSE_POS = ("RIV ", "COUNTY", "CONTRA ", "SAN ", "LOS ", "VENTURA", "FRESNO")
+
+
+def _detect_ca_sb34_shares(partners) -> tuple[list[str], list[str]]:
+    """Detect non-CA state & federal/fusion shares in a California agency portal."""
+    if not isinstance(partners, list):
+        return [], []
+    out_state: list[str] = []
+    federal: list[str] = []
+    for raw in partners:
+        s = str(raw).strip()
+        if not s:
+            continue
+        if _FEDERAL_PARTNER_RE.search(s):
+            federal.append(s)
+        elif " CA " not in f" {s} " and not s.endswith(" CA"):
+            m = _STRICT_OUT_STATE_RE.search(s)
+            if not m:
+                continue
+            if m.group(1) == "CO" and any(w in s.upper() for w in _CA_COUNTY_FALSE_POS):
+                continue
+            out_state.append(s)
+    return out_state, federal
+
+
+def _normalize_retail_brand(op: str | None) -> tuple[str, str, str]:
+    """Return (brand_key, brand_name, vendor_hint) for private/commercial ALPR operators."""
+    raw = (op or "").strip()
+    low = raw.lower()
+    vendor = "Other Private / Commercial"
+    if "flock" in low:
+        vendor = "Flock Safety"
+    elif "genetec" in low:
+        vendor = "Genetec"
+    elif "motorola" in low or "vigilant" in low:
+        vendor = "Motorola / Vigilant"
+    elif "axis" in low:
+        vendor = "Axis Communications"
+    elif "platesmart" in low:
+        vendor = "PlateSmart"
+    elif "drn" in low:
+        vendor = "DRN (Motorola)"
+
+    rules = [
+        ("lowes", "Lowe's Home Improvement", ("lowe's", "lowes")),
+        ("home_depot", "The Home Depot", ("home depot",)),
+        ("simon", "Simon Property Group", ("simon property",)),
+        ("walmart", "Walmart", ("walmart",)),
+        ("meijer", "Meijer", ("meijer",)),
+        ("kaiser", "Kaiser Permanente", ("kaiser permanente",)),
+        ("dierbergs", "Dierbergs Markets", ("dierbergs",)),
+        ("target", "Target", ("target",)),
+        ("costco", "Costco", ("costco",)),
+        ("brookfield", "Malls & Retail REITs (Brookfield / Galleria)", ("brookfield", "mall", "galleria", "shopping center", "plaza", "town center")),
+        ("hoa", "HOAs & Private Neighborhoods", ("hoa", "homeowners", "poa", "property owners", "subdivision")),
+        ("unbranded_vendor", "Unbranded Private / Commercial ALPR", ("platesmart", "cyclops", "ndi recognition", "alpr camera", "flock safety", "drn", "motorola", "vigilant", "genetec")),
+    ]
+    for bkey, bname, needles in rules:
+        if any(n in low for n in needles):
+            return bkey, bname, vendor
+    return "commercial_other", (raw.split("(")[0].strip() or "Other Private Commercial"), vendor
+
+
+_FEED_CACHE: dict[str, tuple[float, dict]] = {}
+_FEED_CACHE_TTL_S = 600.0
+
+
+def _cache_get_feed(key: str) -> dict | None:
+    hit = _FEED_CACHE.get(key)
+    if hit and (time.monotonic() - hit[0]) < _FEED_CACHE_TTL_S:
+        return hit[1]
+    return None
+
+
+def _cache_set_feed(key: str, val: dict) -> dict:
+    _FEED_CACHE[key] = (time.monotonic(), val)
+    return val
+
+
+@app.get("/compliance/feed", tags=["Agencies"])
+def get_compliance_feed(
+    state: str | None = Query(default=None, max_length=2),
+    db=Depends(get_db),
+):
+    """
+    Scan agency portals & enforcement programs for statutory compliance gaps:
+    1. CA SB 34 out-of-state / federal sharing alerts
+    2. Statewide retention-day cap overruns (e.g. WA SB 6002 21-day cap)
+    3. Unaudited high-sharing portals (search logs hidden with 100+ outside shares or 180+d retention)
+    4. CA AB 645 speed enforcement calibration & disclosure gaps
+    """
+    st_upper = state.upper() if state else None
+    cache_key = f"compliance:{st_upper or 'ALL'}"
+    if cached := _cache_get_feed(cache_key):
+        return cached
+    with db.cursor() as cur:
+        # 1. CA SB 34 cross-border sharing scan
+        sb34_alerts: list[dict] = []
+        if not st_upper or st_upper == "CA":
+            cur.execute(
+                """
+                SELECT slug, agency_name, city, county, state, portal_url, total_cameras,
+                       data_retention, organization_count, public_search_audit, organizations_shared_with
+                FROM agency_portals
+                WHERE state = 'CA'
+                  AND (jsonb_typeof(organizations_shared_with) = 'array' OR COALESCE(organization_count, 0) > 0)
+                """
+            )
+            for p in cur.fetchall():
+                out_state, fed = _detect_ca_sb34_shares(p.get("organizations_shared_with"))
+                if out_state or fed:
+                    sb34_alerts.append({
+                        "slug": p["slug"],
+                        "agency_name": p["agency_name"],
+                        "city": p.get("city"),
+                        "county": p.get("county"),
+                        "state": "CA",
+                        "portal_url": p.get("portal_url"),
+                        "total_cameras": p.get("total_cameras"),
+                        "data_retention": p.get("data_retention"),
+                        "organization_count": p.get("organization_count") or 0,
+                        "public_search_audit": p.get("public_search_audit"),
+                        "out_of_state_count": len(out_state),
+                        "federal_count": len(fed),
+                        "sample_out_of_state": out_state[:12],
+                        "sample_federal": fed[:8],
+                        "statute": "CA SB 34 (Cal. Civ. Code § 1798.90.55)",
+                    })
+            sb34_alerts.sort(
+                key=lambda x: (x["out_of_state_count"] + x["federal_count"], x["organization_count"]),
+                reverse=True,
+            )
+
+        # 2. Retention cap overruns vs state statute caps
+        st_filter = "AND p.state = %s" if st_upper else ""
+        st_params = [st_upper] if st_upper else []
+        cur.execute(
+            f"""
+            SELECT DISTINCT ON (p.slug)
+                   p.slug, p.agency_name, p.city, p.county, p.state, p.portal_url,
+                   p.total_cameras, p.data_retention, p.organization_count, p.public_search_audit,
+                   a.retention_cap_days, a.statute_or_vote, a.headline AS statute_headline
+            FROM agency_portals p
+            JOIN agency_actions a
+              ON a.state = p.state
+             AND a.action_type = 'statute_cap'
+             AND a.retention_cap_days IS NOT NULL
+            WHERE p.data_retention > a.retention_cap_days
+              {st_filter}
+            ORDER BY p.slug, (p.data_retention - a.retention_cap_days) DESC
+            """,
+            st_params,
+        )
+        retention_overruns = sorted(
+            cur.fetchall(),
+            key=lambda r: ((r.get("data_retention") or 0) - (r.get("retention_cap_days") or 0)),
+            reverse=True,
+        )
+
+        # 3. Unaudited high-reach / long-retention portals
+        cur.execute(
+            f"""
+            SELECT slug, agency_name, city, county, state, portal_url, total_cameras,
+                   data_retention, organization_count, vehicles_captured, public_search_audit
+            FROM agency_portals p
+            WHERE public_search_audit IS FALSE
+              AND (COALESCE(organization_count, 0) >= 100 OR COALESCE(data_retention, 0) >= 180)
+              {st_filter}
+            ORDER BY COALESCE(organization_count, 0) DESC, COALESCE(data_retention, 0) DESC
+            LIMIT 40
+            """,
+            st_params,
+        )
+        unaudited_high_reach = cur.fetchall()
+
+        # 4. Enforcement calibration & purge transparency gaps
+        enf_filter = "AND state = %s" if st_upper else ""
+        cur.execute(
+            f"""
+            SELECT program_key, city, state, agency_name, camera_type, vendor, status,
+                   camera_count, statute, contract_value_usd, annual_cost_usd,
+                   projected_gross_revenue_usd, retention_rule, program_url, calibration_url
+            FROM enforcement_programs
+            WHERE calibration_url IS NULL
+              AND status IN ('live', 'under_construction', 'rebooting')
+              {enf_filter}
+            ORDER BY (status = 'live') DESC, camera_count DESC NULLS LAST
+            """,
+            st_params,
+        )
+        calibration_gaps = cur.fetchall()
+
+    return _cache_set_feed(cache_key, {
+        "summary": {
+            "sb34_cross_border_count": len(sb34_alerts),
+            "retention_overruns_count": len(retention_overruns),
+            "unaudited_high_reach_count": len(unaudited_high_reach),
+            "calibration_gaps_count": len(calibration_gaps),
+        },
+        "sb34_alerts": sb34_alerts,
+        "retention_overruns": retention_overruns,
+        "unaudited_high_reach": unaudited_high_reach,
+        "calibration_gaps": calibration_gaps,
+    })
+
+
+@app.get("/retail/feed", tags=["Agencies"])
+def get_retail_feed(
+    state: str | None = Query(default=None, max_length=2),
+    limit: int = Query(default=30, ge=1, le=100),
+    db=Depends(get_db),
+):
+    """
+    Private & commercial 'Shadow Grid' leaderboard: FOIA-exempt corporate retail,
+    mall REIT, and HOA ALPR cameras mapped nationwide.
+    """
+    st_upper = state.upper() if state else None
+    cache_key = f"retail:{st_upper or 'ALL'}:{limit}"
+    if cached := _cache_get_feed(cache_key):
+        return cached
+    st_fips = next((k for k, v in STATE_FIPS_TO_ABBR.items() if v == st_upper), None) if st_upper else None
+    params = [st_fips] if st_fips else []
+
+    with db.cursor() as cur:
+        cur.execute(
+            f"""
+            WITH candidate_priv AS MATERIALIZED (
+                SELECT id, ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lon, operator, geom::geometry AS g
+                FROM cameras
+                WHERE COALESCE(camera_category, 'alpr') = 'alpr'
+                  AND operator IS NOT NULL
+                  AND operator ~* '(lowe.?s|home depot|walmart|simon property|meijer|kaiser permanente|dierbergs|brookfield|galleria|hoa|homeowners|shopping center|mall|plaza|target|costco|platesmart|ndi recognition)'
+                  AND operator !~* '(police|sheriff|dept|department|patrol|highway|turnpike|dot|ministry|transports|township|university|college|transit|city of|county of|parkway|authority|state trooper)'
+                ORDER BY id DESC
+                LIMIT 7500
+            )
+            SELECT cp.id, cp.lat, cp.lon, cp.operator,
+                   COALESCE(jp.statefp, jc.statefp) AS statefp,
+                   COALESCE(jp.place_name, jc.county_name) AS place_name
+            FROM candidate_priv cp
+            LEFT JOIN LATERAL (
+                SELECT statefp, name AS place_name FROM jurisdiction_place
+                WHERE ST_Intersects(geom, cp.g)
+                LIMIT 1
+            ) jp ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT statefp, name AS county_name FROM jurisdiction_county
+                WHERE ST_Intersects(geom, cp.g)
+                LIMIT 1
+            ) jc ON TRUE
+            {"WHERE COALESCE(jp.statefp, jc.statefp) = %s" if st_fips else ""}
+            """,
+            params,
+        )
+        rows = cur.fetchall()
+
+    grouped: dict[str, dict] = {}
+    state_totals: dict[str, int] = {}
+    hoa_count = 0
+
+    for row in rows:
+        bkey, bname, vendor = _normalize_retail_brand(row.get("operator"))
+        st = STATE_FIPS_TO_ABBR.get(str(row.get("statefp") or "").zfill(2), "")
+        if st:
+            state_totals[st] = state_totals.get(st, 0) + 1
+        if bkey == "hoa":
+            hoa_count += 1
+
+        bucket = grouped.setdefault(
+            bname if bkey == "commercial_other" else bkey,
+            {
+                "brand_key": bkey,
+                "brand_name": bname,
+                "camera_count": 0,
+                "vendors": set(),
+                "states": set(),
+                "cities": {},
+                "samples": [],
+            },
+        )
+        bucket["camera_count"] += 1
+        bucket["vendors"].add(vendor)
+        if st:
+            bucket["states"].add(st)
+        city_lbl = ", ".join(p for p in (row.get("place_name"), st) if p)
+        if city_lbl:
+            bucket["cities"][city_lbl] = bucket["cities"].get(city_lbl, 0) + 1
+        if len(bucket["samples"]) < 4:
+            bucket["samples"].append({
+                "id": row["id"],
+                "lat": row["lat"],
+                "lon": row["lon"],
+                "city": row.get("place_name"),
+                "state": st,
+                "operator": row.get("operator"),
+            })
+
+    brands_out = []
+    for item in sorted(grouped.values(), key=lambda x: x["camera_count"], reverse=True)[:limit]:
+        top_cities = [
+            {"city": c, "count": cnt}
+            for c, cnt in sorted(item["cities"].items(), key=lambda kv: kv[1], reverse=True)[:4]
+        ]
+        brands_out.append({
+            "brand_key": item["brand_key"],
+            "brand_name": item["brand_name"],
+            "camera_count": item["camera_count"],
+            "vendors": sorted(item["vendors"]),
+            "states_count": len(item["states"]),
+            "states": sorted(item["states"])[:12],
+            "top_cities": top_cities,
+            "samples": item["samples"],
+        })
+
+    top_states = [
+        {"state": st, "count": cnt}
+        for st, cnt in sorted(state_totals.items(), key=lambda kv: kv[1], reverse=True)[:15]
+    ]
+    return _cache_set_feed(cache_key, {
+        "summary": {
+            "total_private_cameras": len(rows),
+            "brands_count": len(grouped),
+            "states_count": len(state_totals),
+            "hoa_cameras_count": hoa_count,
+        },
+        "brands": brands_out,
+        "by_state": top_states,
+    })
+
+
+class EvidenceLookupRequest(BaseModel):
+    lat: float = Field(..., ge=-90, le=90)
+    lon: float = Field(..., ge=-180, le=180)
+    radius_m: int = Field(default=800, ge=100, le=5000)
+
+
+@app.post("/evidence/lookup", tags=["Agencies"])
+def lookup_evidence(req: EvidenceLookupRequest, db=Depends(get_db)):
+    """
+    Public Defender & Journalist Discovery Lookup:
+    Return all ALPR, speed & red-light cameras within radius_m meters of a point,
+    linked with local portals, search-audit status, private/FOIA-exempt counts,
+    statutory caps, MuckRock FOIAs, CourtListener dockets & misuse records.
+    """
+    with db.cursor() as cur:
+        # 1. Resolve city / county / state once for the center coordinate (instant GIST point lookup)
+        cur.execute(
+            """
+            SELECT
+                (SELECT name FROM jurisdiction_place WHERE ST_Intersects(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)) LIMIT 1) AS place_name,
+                (SELECT name FROM jurisdiction_county WHERE ST_Intersects(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)) LIMIT 1) AS county_name,
+                COALESCE(
+                    (SELECT statefp FROM jurisdiction_place WHERE ST_Intersects(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)) LIMIT 1),
+                    (SELECT statefp FROM jurisdiction_county WHERE ST_Intersects(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)) LIMIT 1)
+                ) AS statefp
+            """,
+            (req.lon, req.lat, req.lon, req.lat, req.lon, req.lat, req.lon, req.lat),
+        )
+        geo_ctx = cur.fetchone() or {}
+        place_name = geo_ctx.get("place_name")
+        county_name = geo_ctx.get("county_name")
+        center_state = (
+            STATE_FIPS_TO_ABBR.get(str(geo_ctx.get("statefp") or "").zfill(2))
+            if geo_ctx.get("statefp")
+            else None
+        )
+
+        # 2. Fetch nearby cameras directly via spatial GIST index (no heavy view join)
+        cur.execute(
+            """
+            SELECT
+                id,
+                ST_Y(geom::geometry) AS lat,
+                ST_X(geom::geometry) AS lon,
+                source,
+                COALESCE(camera_category, 'alpr') AS camera_category,
+                operator, direction, confidence, notes,
+                enforcement_rule, fine_range, retention_summary, program_url, status_label,
+                city, state,
+                ST_Distance(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography) AS distance_m
+            FROM cameras
+            WHERE ST_DWithin(
+                geom,
+                ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
+                %s
+            )
+            ORDER BY distance_m ASC
+            LIMIT 120
+            """,
+            (req.lon, req.lat, req.lon, req.lat, req.radius_m),
+        )
+        cam_rows = cur.fetchall()
+
+        # 3. Match verified agency portals in this jurisdiction
+        agencies_by_slug: dict[str, dict] = {}
+        if center_state and (place_name or county_name):
+            cur.execute(
+                """
+                SELECT slug, agency_name, city, county, state, portal_url,
+                       data_retention, public_search_audit, organization_count, organizations_shared_with
+                FROM agency_portals
+                WHERE state = %s
+                  AND (
+                    (%s IS NOT NULL AND city IS NOT NULL AND lower(city) = lower(%s))
+                    OR (%s IS NOT NULL AND county IS NOT NULL AND lower(county) = lower(%s))
+                  )
+                ORDER BY (city IS NOT NULL AND %s IS NOT NULL AND lower(city) = lower(%s)) DESC,
+                         COALESCE(total_cameras, 0) DESC
+                LIMIT 6
+                """,
+                (center_state, place_name, place_name, county_name, county_name, place_name, place_name),
+            )
+            for p in cur.fetchall():
+                out_st, fed = _detect_ca_sb34_shares(p.get("organizations_shared_with")) if center_state == "CA" else ([], [])
+                agencies_by_slug[p["slug"]] = {
+                    "slug": p["slug"],
+                    "agency_name": p["agency_name"],
+                    "state": p["state"],
+                    "city": p.get("city"),
+                    "county": p.get("county"),
+                    "portal_url": p.get("portal_url"),
+                    "data_retention": p.get("data_retention"),
+                    "public_search_audit": p.get("public_search_audit"),
+                    "organization_count": p.get("organization_count"),
+                    "sb34_out_of_state_count": len(out_st),
+                    "sb34_federal_count": len(fed),
+                }
+
+        primary_agency = next(iter(agencies_by_slug.values()), None)
+        states_seen: set[str] = {center_state} if center_state else set()
+        cities_seen: set[tuple[str, str]] = {(center_state, place_name)} if (center_state and place_name) else set()
+        alpr_cnt = speed_cnt = rlc_cnt = private_cnt = 0
+
+        cameras_out = []
+        for r in cam_rows:
+            cat = r.get("camera_category") or "alpr"
+            if cat == "speed":
+                speed_cnt += 1
+            elif cat == "red_light":
+                rlc_cnt += 1
+            else:
+                alpr_cnt += 1
+
+            st = r.get("state") or center_state
+            cty = r.get("city") or place_name
+            if st:
+                states_seen.add(st)
+            if st and cty:
+                cities_seen.add((st, cty))
+
+            bkey, _, _ = _normalize_retail_brand(r.get("operator"))
+            op_low = (r.get("operator") or "").lower()
+            is_gov_op = any(k in op_low for k in ("police", "sheriff", "dept", "department", "patrol", "highway", "dot", "university", "college", "transit", "city of", "county of"))
+            is_private_foia_exempt = (
+                cat == "alpr"
+                and not is_gov_op
+                and bkey != "commercial_other"
+            )
+            if is_private_foia_exempt:
+                private_cnt += 1
+
+            cameras_out.append({
+                "id": r["id"],
+                "lat": r["lat"],
+                "lon": r["lon"],
+                "camera_category": cat,
+                "operator": r.get("operator"),
+                "distance_m": round(float(r.get("distance_m") or 0), 1),
+                "direction": r.get("direction"),
+                "enforcement_rule": r.get("enforcement_rule"),
+                "fine_range": r.get("fine_range"),
+                "retention_summary": r.get("retention_summary"),
+                "status_label": r.get("status_label"),
+                "jurisdiction_name": cty or county_name,
+                "state": st,
+                "city": cty,
+                "agency_slug": None if is_private_foia_exempt else (primary_agency["slug"] if primary_agency else None),
+                "display_agency_name": None if is_private_foia_exempt else (primary_agency["agency_name"] if primary_agency else None),
+                "portal_public_search_audit": None if is_private_foia_exempt else (primary_agency.get("public_search_audit") if primary_agency else None),
+                "portal_retention_days": None if is_private_foia_exempt else (primary_agency.get("data_retention") if primary_agency else None),
+                "is_private_foia_exempt": is_private_foia_exempt,
+            })
+
+        # Aggregate civic/legal records across matched agencies & cities
+        seen_keys: dict[str, set] = {k: set() for k in ("act", "con", "inc", "aw", "foia", "case")}
+        agg = {
+            "actions": [],
+            "contracts": [],
+            "incidents": [],
+            "federal_awards": [],
+            "foia_requests": [],
+            "court_cases": [],
+        }
+
+        targets = [
+            (slug, ag.get("state"), ag.get("city"), ag.get("county"))
+            for slug, ag in agencies_by_slug.items()
+        ]
+        if not targets:
+            for st, cty in cities_seen:
+                targets.append((None, st, cty, None))
+            for st in states_seen:
+                if not any(t[1] == st for t in targets):
+                    targets.append((None, st, None, None))
+
+        for slug, st, cty, cnty in targets[:8]:
+            actions, contract, incidents, awards, foias, cases = _fetch_civic_context(
+                cur, slug, st, cty, cnty
+            )
+            for a in actions:
+                if a["action_key"] not in seen_keys["act"]:
+                    seen_keys["act"].add(a["action_key"])
+                    agg["actions"].append(a)
+            if contract and contract["contract_key"] not in seen_keys["con"]:
+                seen_keys["con"].add(contract["contract_key"])
+                agg["contracts"].append(contract)
+            for i in incidents:
+                if i["incident_key"] not in seen_keys["inc"]:
+                    seen_keys["inc"].add(i["incident_key"])
+                    agg["incidents"].append(i)
+            for w in awards:
+                if w["award_id"] not in seen_keys["aw"]:
+                    seen_keys["aw"].add(w["award_id"])
+                    agg["federal_awards"].append(w)
+            for f in foias:
+                if f["request_id"] not in seen_keys["foia"]:
+                    seen_keys["foia"].add(f["request_id"])
+                    agg["foia_requests"].append(f)
+            for cc in cases:
+                if cc["case_key"] not in seen_keys["case"]:
+                    seen_keys["case"].add(cc["case_key"])
+                    agg["court_cases"].append(cc)
+
+        enforcement_programs = []
+        if cities_seen or states_seen:
+            for st, cty in list(cities_seen)[:4]:
+                cur.execute(
+                    """
+                    SELECT program_key, city, state, agency_name, camera_type, vendor, status,
+                           statute, trigger_threshold, fine_structure, retention_rule,
+                           calibration_url, program_url
+                    FROM enforcement_programs
+                    WHERE state = %s AND lower(city) = lower(%s)
+                    """,
+                    (st, cty),
+                )
+                enforcement_programs.extend(cur.fetchall())
+
+    agencies_list = list(agencies_by_slug.values())
+    unaudited_cnt = sum(1 for a in agencies_list if a.get("public_search_audit") is False)
+    return {
+        "lat": req.lat,
+        "lon": req.lon,
+        "radius_m": req.radius_m,
+        "summary": {
+            "total_cameras": len(cameras_out),
+            "alpr_count": alpr_cnt,
+            "speed_count": speed_cnt,
+            "red_light_count": rlc_cnt,
+            "private_foia_exempt_count": private_cnt,
+            "agencies_count": len(agencies_list),
+            "unaudited_portals_count": unaudited_cnt,
+            "lawsuits_count": len(agg["court_cases"]),
+            "incidents_count": len(agg["incidents"]),
+            "foia_releases_count": len(agg["foia_requests"]),
+            "contracts_count": len(agg["contracts"]),
+        },
+        "cameras": cameras_out,
+        "agencies": agencies_list,
+        "enforcement_programs": enforcement_programs,
+        **agg,
+    }
+
+
 def _notify_new_camera_report(
     report_id: int,
     lat: float,

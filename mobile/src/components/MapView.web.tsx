@@ -4,6 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { track } from '@vercel/analytics';
 import { Camera, CameraLocation, CameraOverviewCluster, CameraCategory, API_BASE, fetchCameraAgency, fetchCameraOverview } from '../services/api';
 import { classifySharingPartners, getVendorEcosystemNote } from '../utils/networkIntelligence';
+import { buildTicketContestPacket, downloadTextFile } from '../utils/defensePackets';
 
 const CATEGORY_COLOR_EXPR: any = [
   'match',
@@ -448,6 +449,45 @@ export function MapView({
                 container.appendChild(progBox);
               }
 
+              const packetBtn = document.createElement('button');
+              packetBtn.type = 'button';
+              packetBtn.style.display = 'block';
+              packetBtn.style.width = '100%';
+              packetBtn.style.textAlign = 'center';
+              packetBtn.style.background = '#7c2d12';
+              packetBtn.style.color = '#fed7aa';
+              packetBtn.style.fontWeight = '700';
+              packetBtn.style.fontSize = '10.5px';
+              packetBtn.style.padding = '6px 8px';
+              packetBtn.style.borderRadius = '5px';
+              packetBtn.style.border = '1px solid #ea580c';
+              packetBtn.style.cursor = 'pointer';
+              packetBtn.style.marginBottom = '6px';
+              packetBtn.textContent = '⚖️ Download 1-Tap Ticket Contest Packet ↓';
+              packetBtn.addEventListener('click', () => {
+                const pkt = buildTicketContestPacket({
+                  city: agency.place_name || agency.enforcement_program?.city,
+                  state: agency.state || agency.enforcement_program?.state,
+                  agencyName: agency.enforcement_program?.agency_name || agency.operator,
+                  operator: agency.operator || props.operator,
+                  vendor: agency.enforcement_program?.vendor,
+                  statute: agency.enforcement_program?.statute,
+                  cameraCategory: agency.camera_category,
+                  enforcementRule: agency.enforcement_rule || agency.enforcement_program?.trigger_threshold,
+                  fineRange: agency.fine_range || agency.enforcement_program?.fine_structure,
+                  notes: agency.notes,
+                  calibrationUrl: agency.enforcement_program?.calibration_url,
+                  rtorEnforcement: Boolean(agency.enforcement_program?.rtor_enforcement),
+                  lat: coords[1],
+                  lon: coords[0],
+                });
+                const slug = (agency.place_name || agency.state || 'enforcement').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+                downloadTextFile(`fourthroute-contest-packet-${slug}-${props.id}.txt`, pkt);
+                packetBtn.textContent = '✓ Contest & Discovery Packet Downloaded';
+                try { track('ticket_contest_packet_downloaded', { category: agency.camera_category }); } catch {}
+              });
+              container.appendChild(packetBtn);
+
               const hubBtn = document.createElement('a');
               hubBtn.href = `/portals?tab=enforcement${agency.state ? `&state=${encodeURIComponent(agency.state)}` : ''}`;
               hubBtn.style.display = 'block';
@@ -487,6 +527,24 @@ export function MapView({
                 ext.textContent = agency.enforcement_program?.calibration_url ? 'Official City Calibration Logs ↗' : 'Official City Program Page ↗';
                 container.appendChild(ext);
               }
+              const evBtn = document.createElement('a');
+              evBtn.href = `/evidence?lat=${coords[1].toFixed(5)}&lon=${coords[0].toFixed(5)}`;
+              evBtn.style.display = 'block';
+              evBtn.style.textAlign = 'center';
+              evBtn.style.background = '#1e293b';
+              evBtn.style.color = '#c7d2fe';
+              evBtn.style.fontWeight = '600';
+              evBtn.style.fontSize = '10px';
+              evBtn.style.padding = '5px 8px';
+              evBtn.style.borderRadius = '5px';
+              evBtn.style.textDecoration = 'none';
+              evBtn.textContent = '🔎 Open Defense / Discovery Lookup Here →';
+              evBtn.addEventListener('click', (ev) => {
+                ev.preventDefault();
+                window.history.pushState(null, '', evBtn.getAttribute('href')!);
+                window.dispatchEvent(new PopStateEvent('popstate'));
+              });
+              container.appendChild(evBtn);
               return;
             }
 
@@ -929,6 +987,27 @@ export function MapView({
               hubLink.textContent = '📊 Open Full Agency Dossier in Hub ↗';
               container.appendChild(hubLink);
             }
+
+            const evAlprBtn = document.createElement('a');
+            evAlprBtn.href = `/evidence?lat=${coords[1].toFixed(5)}&lon=${coords[0].toFixed(5)}`;
+            evAlprBtn.style.display = 'block';
+            evAlprBtn.style.textAlign = 'center';
+            evAlprBtn.style.background = '#1e1b4b';
+            evAlprBtn.style.color = '#c7d2fe';
+            evAlprBtn.style.fontWeight = '600';
+            evAlprBtn.style.fontSize = '10px';
+            evAlprBtn.style.padding = '5px 8px';
+            evAlprBtn.style.borderRadius = '5px';
+            evAlprBtn.style.border = '1px solid #4338ca';
+            evAlprBtn.style.textDecoration = 'none';
+            evAlprBtn.style.marginBottom = '6px';
+            evAlprBtn.textContent = '🔎 Defense / Discovery Lookup Here →';
+            evAlprBtn.addEventListener('click', (ev) => {
+              ev.preventDefault();
+              window.history.pushState(null, '', evAlprBtn.getAttribute('href')!);
+              window.dispatchEvent(new PopStateEvent('popstate'));
+            });
+            container.appendChild(evAlprBtn);
 
             // Contextual Commuter Lockdown / Broker Purge action link
             const lockdownLink = document.createElement('a');

@@ -17,6 +17,8 @@ import {
   fetchAgencyDetail,
   fetchCivicFeed,
   fetchEnforcementFeed,
+  fetchComplianceFeed,
+  fetchRetailFeed,
   AgencyPortalSummaryItem,
   AgencyPortalDetail,
   AgencyDirectorySummary,
@@ -26,8 +28,17 @@ import {
   CivicFeedResponse,
   EnforcementFeedResponse,
   EnforcementProgramRecord,
+  ComplianceFeedResponse,
+  RetailFeedResponse,
 } from '../services/api';
 import { classifySharingPartners } from '../utils/networkIntelligence';
+import {
+  STATE_RECORDS_LAWS,
+  buildTicketContestPacket,
+  buildComplianceNoticeText,
+  buildRetailOptOutText,
+  downloadTextFile,
+} from '../utils/defensePackets';
 
 interface Props {
   navigate: (path: string) => void;
@@ -55,24 +66,7 @@ function formatCompact(n?: number | null): string {
   return n.toLocaleString();
 }
 
-const STATE_RECORDS_LAWS: Record<string, string> = {
-  CA: 'the California Public Records Act (Cal. Gov. Code § 7920.000 et seq.)',
-  WA: 'the Washington Public Records Act (RCW 42.56)',
-  OR: 'Oregon Public Records Law (ORS 192.311 et seq.)',
-  TX: 'the Texas Public Information Act (Tex. Gov. Code Ch. 552)',
-  IL: 'the Illinois Freedom of Information Act (5 ILCS 140)',
-  FL: 'Florida Public Records Law (Fla. Stat. Ch. 119)',
-  NY: 'the New York Freedom of Information Law (N.Y. Pub. Off. Law §§ 84–90)',
-  CO: 'the Colorado Open Records Act (C.R.S. § 24-72-201 et seq.)',
-  VA: 'the Virginia Freedom of Information Act (Va. Code § 2.2-3700 et seq.)',
-  MI: 'the Michigan Freedom of Information Act (MCL 15.231 et seq.)',
-  OH: 'the Ohio Public Records Act (R.C. § 149.43)',
-  NC: 'the North Carolina Public Records Law (N.C.G.S. § 132-1 et seq.)',
-  GA: 'the Georgia Open Records Act (O.C.G.A. § 50-18-70 et seq.)',
-  AZ: 'Arizona Public Records Law (A.R.S. § 39-121 et seq.)',
-  DC: 'the D.C. Freedom of Information Act (D.C. Code § 2-531 et seq.)',
-  MD: 'the Maryland Public Information Act (Md. Code, Gen. Prov. § 4-101 et seq.)',
-};
+const LEGACY_REMOVED = true; // uses shared STATE_RECORDS_LAWS from defensePackets.ts
 
 function buildEnforcementFoiaText(prog: EnforcementProgramRecord): string {
   const law = STATE_RECORDS_LAWS[prog.state] || `${prog.state} state public records law`;
@@ -179,8 +173,10 @@ function StateDropdown({
   return null;
 }
 
+type PortalsTabKey = 'portals' | 'enforcement' | 'compliance' | 'retail' | 'civic';
+
 function readUrlParams(): {
-  tab: 'portals' | 'civic' | 'enforcement';
+  tab: PortalsTabKey;
   state: string;
   q: string;
   sort: AgencySortKey;
@@ -204,8 +200,18 @@ function readUrlParams(): {
   const rawSort = (sp.get('sort') || 'retention') as AgencySortKey;
   const rawAudit = (sp.get('audit') || 'all') as AgencyAuditFilter;
   const rawTab = sp.get('tab');
+  const tab: PortalsTabKey =
+    rawTab === 'civic'
+      ? 'civic'
+      : rawTab === 'enforcement'
+        ? 'enforcement'
+        : rawTab === 'compliance'
+          ? 'compliance'
+          : rawTab === 'retail'
+            ? 'retail'
+            : 'portals';
   return {
-    tab: rawTab === 'civic' ? 'civic' : rawTab === 'enforcement' ? 'enforcement' : 'portals',
+    tab,
     state: (sp.get('state') || '').toUpperCase().slice(0, 2),
     q: sp.get('q') || '',
     sort: validSorts.includes(rawSort) ? rawSort : 'retention',
@@ -217,7 +223,7 @@ function readUrlParams(): {
 export function PortalsPage({ navigate }: Props) {
   const initial = useMemo(() => readUrlParams(), []);
 
-  const [activeTab, setActiveTab] = useState<'portals' | 'civic' | 'enforcement'>(initial.tab);
+  const [activeTab, setActiveTab] = useState<PortalsTabKey>(initial.tab);
   const [stateFilter, setStateFilter] = useState<string>(initial.state);
   const [searchText, setSearchText] = useState<string>(initial.q);
   const [debouncedQuery, setDebouncedQuery] = useState<string>(initial.q);
@@ -241,6 +247,17 @@ export function PortalsPage({ navigate }: Props) {
   const [enforcementError, setEnforcementError] = useState<string | null>(null);
   const [enfTypeFilter, setEnfTypeFilter] = useState<'all' | 'speed' | 'red_light'>('all');
   const [openEnfFoiaKey, setOpenEnfFoiaKey] = useState<string | null>(null);
+  const [openEnfContestKey, setOpenEnfContestKey] = useState<string | null>(null);
+
+  const [complianceFeed, setComplianceFeed] = useState<ComplianceFeedResponse | null>(null);
+  const [complianceLoading, setComplianceLoading] = useState<boolean>(false);
+  const [complianceError, setComplianceError] = useState<string | null>(null);
+  const [openCompNoticeKey, setOpenCompNoticeKey] = useState<string | null>(null);
+
+  const [retailFeed, setRetailFeed] = useState<RetailFeedResponse | null>(null);
+  const [retailLoading, setRetailLoading] = useState<boolean>(false);
+  const [retailError, setRetailError] = useState<string | null>(null);
+  const [openRetailNoticeKey, setOpenRetailNoticeKey] = useState<string | null>(null);
 
   const [selectedSlug, setSelectedSlug] = useState<string>(initial.agency);
   const [detail, setDetail] = useState<AgencyPortalDetail | null>(null);
@@ -262,8 +279,7 @@ export function PortalsPage({ navigate }: Props) {
   useEffect(() => {
     if (typeof window === 'undefined' || window.location.pathname !== '/portals') return;
     const sp = new URLSearchParams();
-    if (activeTab === 'civic') sp.set('tab', 'civic');
-    if (activeTab === 'enforcement') sp.set('tab', 'enforcement');
+    if (activeTab !== 'portals') sp.set('tab', activeTab);
     if (stateFilter) sp.set('state', stateFilter);
     if (debouncedQuery) sp.set('q', debouncedQuery);
     if (sortBy !== 'retention') sp.set('sort', sortBy);
@@ -316,6 +332,44 @@ export function PortalsPage({ navigate }: Props) {
       loadEnforcement();
     }
   }, [activeTab, loadEnforcement]);
+
+  const loadCompliance = useCallback(async () => {
+    setComplianceLoading(true);
+    setComplianceError(null);
+    try {
+      const res = await fetchComplianceFeed({ state: stateFilter || undefined });
+      setComplianceFeed(res);
+    } catch (e: any) {
+      setComplianceError(e?.message || 'Unable to load compliance audit feed right now.');
+    } finally {
+      setComplianceLoading(false);
+    }
+  }, [stateFilter]);
+
+  useEffect(() => {
+    if (activeTab === 'compliance') {
+      loadCompliance();
+    }
+  }, [activeTab, loadCompliance]);
+
+  const loadRetail = useCallback(async () => {
+    setRetailLoading(true);
+    setRetailError(null);
+    try {
+      const res = await fetchRetailFeed({ state: stateFilter || undefined, limit: 35 });
+      setRetailFeed(res);
+    } catch (e: any) {
+      setRetailError(e?.message || 'Unable to load retail & private ALPR scorecard right now.');
+    } finally {
+      setRetailLoading(false);
+    }
+  }, [stateFilter]);
+
+  useEffect(() => {
+    if (activeTab === 'retail') {
+      loadRetail();
+    }
+  }, [activeTab, loadRetail]);
 
   // Fetch initial/filtered directory
   const loadDirectory = useCallback(async () => {
@@ -429,6 +483,10 @@ export function PortalsPage({ navigate }: Props) {
           <Text style={styles.navBackText}>← Map</Text>
         </TouchableOpacity>
         <View style={styles.navLinks}>
+          <TouchableOpacity onPress={() => navigate('/evidence')}>
+            <Text style={[styles.navLink, { color: '#c084fc', fontWeight: '700' }]}>🔎 Evidence</Text>
+          </TouchableOpacity>
+          <Text style={styles.navDot}>·</Text>
           <TouchableOpacity onPress={() => navigate('/lockdown')}>
             <Text style={[styles.navLink, { color: '#4ade80', fontWeight: '700' }]}>🛡️ Lockdown</Text>
           </TouchableOpacity>
@@ -483,6 +541,32 @@ export function PortalsPage({ navigate }: Props) {
           >
             <Text style={[styles.modeTabText, activeTab === 'enforcement' && styles.modeTabTextActive]}>
               🚦 Speed &amp; Red-Light
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.modeTabBtn, activeTab === 'compliance' && styles.modeTabBtnActive]}
+            onPress={() => {
+              setActiveTab('compliance');
+              try {
+                track('compliance_tab_opened');
+              } catch {}
+            }}
+          >
+            <Text style={[styles.modeTabText, activeTab === 'compliance' && styles.modeTabTextActive]}>
+              🚨 SB 34 &amp; Compliance
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.modeTabBtn, activeTab === 'retail' && styles.modeTabBtnActive]}
+            onPress={() => {
+              setActiveTab('retail');
+              try {
+                track('retail_tab_opened');
+              } catch {}
+            }}
+          >
+            <Text style={[styles.modeTabText, activeTab === 'retail' && styles.modeTabTextActive]}>
+              🏪 Shadow Grid
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -640,14 +724,24 @@ export function PortalsPage({ navigate }: Props) {
                       )}
 
                       <View style={styles.civicCardActions}>
-                        <TouchableOpacity
-                          style={styles.civicActionLink}
-                          onPress={() => setOpenEnfFoiaKey(isFoiaOpen ? null : prog.program_key)}
-                        >
-                          <Text style={styles.civicActionLinkText}>
-                            {isFoiaOpen ? '▲ Hide Calibration & Purge FOIA' : '📝 1-Tap Calibration & Purge FOIA'}
-                          </Text>
-                        </TouchableOpacity>
+                        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                          <TouchableOpacity
+                            style={styles.civicActionLink}
+                            onPress={() => setOpenEnfFoiaKey(isFoiaOpen ? null : prog.program_key)}
+                          >
+                            <Text style={styles.civicActionLinkText}>
+                              {isFoiaOpen ? '▲ Hide Calibration FOIA' : '📝 Calibration & Purge FOIA'}
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.civicActionLink, { backgroundColor: '#7c2d12', borderColor: '#ea580c' }]}
+                            onPress={() => setOpenEnfContestKey(openEnfContestKey === prog.program_key ? null : prog.program_key)}
+                          >
+                            <Text style={[styles.civicActionLinkText, { color: '#fed7aa' }]}>
+                              {openEnfContestKey === prog.program_key ? '▲ Hide Contest Packet' : '⚖️ Ticket Contest Packet'}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
                         <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
                           {prog.calibration_url && (
                             <TouchableOpacity onPress={() => Linking.openURL(prog.calibration_url!)}>
@@ -659,6 +753,56 @@ export function PortalsPage({ navigate }: Props) {
                           </TouchableOpacity>
                         </View>
                       </View>
+
+                      {openEnfContestKey === prog.program_key && (() => {
+                        const pkt = buildTicketContestPacket({
+                          city: prog.city,
+                          state: prog.state,
+                          agencyName: prog.agency_name,
+                          vendor: prog.vendor,
+                          statute: prog.statute,
+                          cameraCategory: prog.camera_type === 'red_light' ? 'red_light' : 'speed',
+                          enforcementRule: prog.trigger_threshold,
+                          fineRange: prog.fine_structure,
+                          calibrationUrl: prog.calibration_url,
+                          rtorEnforcement: prog.rtor_enforcement,
+                        });
+                        const ck = `contest-${prog.program_key}`;
+                        return (
+                          <View style={[styles.policyBox, { marginTop: 10, borderColor: '#ea580c88' }]}>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                              <Text style={[styles.sectionMiniTitle, { color: '#fdba74', marginBottom: 0 }]}>
+                                1-TAP TICKET CONTEST &amp; DISCOVERY PACKET ({prog.city})
+                              </Text>
+                              <View style={{ flexDirection: 'row', gap: 8 }}>
+                                <TouchableOpacity
+                                  style={[styles.civicActionLink, { backgroundColor: '#9a3412' }]}
+                                  onPress={() => {
+                                    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                                      navigator.clipboard.writeText(pkt);
+                                      setCopiedShareKey(ck);
+                                      setTimeout(() => setCopiedShareKey(prev => (prev === ck ? null : prev)), 2200);
+                                    }
+                                  }}
+                                >
+                                  <Text style={[styles.civicActionLinkText, { color: '#fff' }]}>
+                                    {copiedShareKey === ck ? '✓ Copied Packet' : '📋 Copy Packet'}
+                                  </Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                  style={[styles.civicActionLink, { backgroundColor: '#1e293b' }]}
+                                  onPress={() => downloadTextFile(`contest-packet-${prog.program_key}.txt`, pkt)}
+                                >
+                                  <Text style={styles.civicActionLinkText}>⬇ Download .txt</Text>
+                                </TouchableOpacity>
+                              </View>
+                            </View>
+                            <Text style={[styles.policyText, { fontFamily: Platform.OS === 'web' ? 'monospace' : undefined, fontSize: 11.5 }]}>
+                              {pkt}
+                            </Text>
+                          </View>
+                        );
+                      })()}
 
                       {isFoiaOpen && (
                         <View style={[styles.policyBox, { marginTop: 10, borderColor: '#fbbf2466' }]}>
@@ -721,6 +865,337 @@ export function PortalsPage({ navigate }: Props) {
                     ))}
                   </View>
                 )}
+              </>
+            ) : null}
+          </View>
+        ) : activeTab === 'compliance' ? (
+          <View style={{ gap: 14 }}>
+            <View style={styles.controlsCard}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                <Text style={[styles.controlLabel, { marginTop: 0 }]}>STATUTORY COMPLIANCE SCANNER</Text>
+                <StateDropdown
+                  value={stateFilter}
+                  onChange={setStateFilter}
+                  allLabel="All Tracked States"
+                  options={CIVIC_STATES.map(st => ({ value: st, label: st }))}
+                />
+              </View>
+              <Text style={[styles.policyText, { marginTop: 8, color: '#94a3b8' }]}>
+                Cross-checks primary Flock portal disclosures against California SB 34 (out-of-state/federal sharing ban), state retention-day caps (e.g. WA SB 6002’s 21-day cap), hidden search logs, and AB 645 calibration gaps.
+              </Text>
+            </View>
+
+            {complianceLoading ? (
+              <View style={styles.loadingBox}>
+                <ActivityIndicator size="large" color="#f87171" />
+                <Text style={styles.loadingText}>Scanning portals against state privacy laws…</Text>
+              </View>
+            ) : complianceError ? (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>⚠️ {complianceError}</Text>
+                <TouchableOpacity style={styles.retryBtn} onPress={loadCompliance}>
+                  <Text style={styles.retryBtnText}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            ) : complianceFeed ? (
+              <>
+                <View style={styles.kpiGrid}>
+                  <View style={[styles.kpiCard, { borderColor: '#ef444455' }]}>
+                    <Text style={[styles.kpiValue, { color: '#f87171' }]}>
+                      {complianceFeed.summary.sb34_cross_border_count}
+                    </Text>
+                    <Text style={styles.kpiLabel}>CA SB 34 Cross-Border Alerts</Text>
+                  </View>
+                  <View style={[styles.kpiCard, { borderColor: '#f59e0b55' }]}>
+                    <Text style={[styles.kpiValue, { color: '#fbbf24' }]}>
+                      {complianceFeed.summary.retention_overruns_count}
+                    </Text>
+                    <Text style={styles.kpiLabel}>Retention Cap Overruns</Text>
+                  </View>
+                  <View style={styles.kpiCard}>
+                    <Text style={styles.kpiValue}>{complianceFeed.summary.unaudited_high_reach_count}</Text>
+                    <Text style={styles.kpiLabel}>Unaudited 100+ Share Portals</Text>
+                  </View>
+                  <View style={styles.kpiCard}>
+                    <Text style={[styles.kpiValue, { color: '#c084fc' }]}>
+                      {complianceFeed.summary.calibration_gaps_count}
+                    </Text>
+                    <Text style={styles.kpiLabel}>Missing Online Calibration Logs</Text>
+                  </View>
+                </View>
+
+                {complianceFeed.sb34_alerts.length > 0 && (
+                  <View style={{ gap: 10 }}>
+                    <Text style={styles.civicSectionTitle}>🚨 CA SB 34 OUT-OF-STATE / FEDERAL SHARING ALERTS</Text>
+                    {complianceFeed.sb34_alerts.map(al => {
+                      const nKey = `sb34-${al.slug}`;
+                      const isOpen = openCompNoticeKey === nKey;
+                      const letter = buildComplianceNoticeText('sb34', al);
+                      return (
+                        <View key={al.slug} style={[styles.agencyCard, { borderColor: '#ef444466' }]}>
+                          <View style={styles.cardTopRow}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.agencyName}>{al.agency_name} (CA)</Text>
+                              <Text style={styles.agencyLoc}>
+                                {al.out_of_state_count} out-of-state + {al.federal_count} federal/fusion partners · {al.organization_count} total shares · Search Audit: {al.public_search_audit ? 'Published' : 'HIDDEN'}
+                              </Text>
+                            </View>
+                            <View style={[styles.auditBadge, styles.alertBadge]}>
+                              <Text style={[styles.auditBadgeText, { color: '#fca5a5' }]}>CA SB 34 FLAG</Text>
+                            </View>
+                          </View>
+                          {al.sample_out_of_state.length > 0 && (
+                            <Text style={[styles.policyText, { color: '#fca5a5' }]}>
+                              Sample out-of-state agencies: {al.sample_out_of_state.slice(0, 6).join(' · ')}
+                            </Text>
+                          )}
+                          <View style={styles.civicCardActions}>
+                            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                              <TouchableOpacity
+                                style={[styles.civicActionLink, { backgroundColor: '#7f1d1d', borderColor: '#ef4444' }]}
+                                onPress={() => setOpenCompNoticeKey(isOpen ? null : nKey)}
+                              >
+                                <Text style={[styles.civicActionLinkText, { color: '#fecaca' }]}>
+                                  {isOpen ? '▲ Hide AG Notice' : '⚖️ 1-Tap CA AG & City Attorney Notice'}
+                                </Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                style={styles.civicActionLink}
+                                onPress={() => setSelectedSlug(al.slug)}
+                              >
+                                <Text style={styles.civicActionLinkText}>Full Portal Dossier →</Text>
+                              </TouchableOpacity>
+                            </View>
+                          </View>
+                          {isOpen && (
+                            <View style={[styles.policyBox, { marginTop: 10, borderColor: '#ef444466' }]}>
+                              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                                <Text style={[styles.sectionMiniTitle, { color: '#fca5a5', marginBottom: 0 }]}>CA SB 34 STATUTORY COMPLIANCE NOTICE</Text>
+                                <TouchableOpacity
+                                  style={[styles.civicActionLink, { backgroundColor: '#991b1b' }]}
+                                  onPress={() => downloadTextFile(`sb34-notice-${al.slug}.txt`, letter)}
+                                >
+                                  <Text style={[styles.civicActionLinkText, { color: '#fff' }]}>⬇ Download Notice</Text>
+                                </TouchableOpacity>
+                              </View>
+                              <Text style={[styles.policyText, { fontFamily: Platform.OS === 'web' ? 'monospace' : undefined, fontSize: 11.5 }]}>
+                                {letter}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+
+                {complianceFeed.retention_overruns.length > 0 && (
+                  <View style={{ gap: 10 }}>
+                    <Text style={styles.civicSectionTitle}>⏱️ STATUTORY RETENTION CAP OVERRUNS</Text>
+                    {complianceFeed.retention_overruns.map(ov => {
+                      const nKey = `ret-${ov.slug}`;
+                      const isOpen = openCompNoticeKey === nKey;
+                      const letter = buildComplianceNoticeText('retention_overrun', ov);
+                      return (
+                        <View key={ov.slug} style={[styles.agencyCard, { borderColor: '#f59e0b66' }]}>
+                          <View style={styles.cardTopRow}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.agencyName}>{ov.agency_name} ({ov.state})</Text>
+                              <Text style={styles.agencyLoc}>
+                                Discloses {ov.data_retention} days retention vs. {ov.retention_cap_days}-day cap ({ov.statute_or_vote})
+                              </Text>
+                            </View>
+                            <View style={[styles.auditBadge, styles.auditBadgeWarn]}>
+                              <Text style={[styles.auditBadgeText, { color: '#fbbf24' }]}>
+                                +{ov.data_retention - ov.retention_cap_days}d OVER CAP
+                              </Text>
+                            </View>
+                          </View>
+                          <View style={styles.civicCardActions}>
+                            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                              <TouchableOpacity
+                                style={[styles.civicActionLink, { backgroundColor: '#78350f', borderColor: '#f59e0b' }]}
+                                onPress={() => setOpenCompNoticeKey(isOpen ? null : nKey)}
+                              >
+                                <Text style={[styles.civicActionLinkText, { color: '#fde68a' }]}>
+                                  {isOpen ? '▲ Hide Overrun Notice' : '📝 1-Tap State AG / Purge Notice'}
+                                </Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                style={styles.civicActionLink}
+                                onPress={() => setSelectedSlug(ov.slug)}
+                              >
+                                <Text style={styles.civicActionLinkText}>Open Dossier →</Text>
+                              </TouchableOpacity>
+                            </View>
+                          </View>
+                          {isOpen && (
+                            <View style={[styles.policyBox, { marginTop: 10, borderColor: '#f59e0b66' }]}>
+                              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                                <Text style={[styles.sectionMiniTitle, { color: '#fbbf24', marginBottom: 0 }]}>STATUTORY RETENTION NOTICE</Text>
+                                <TouchableOpacity
+                                  style={[styles.civicActionLink, { backgroundColor: '#b45309' }]}
+                                  onPress={() => downloadTextFile(`retention-overrun-${ov.slug}.txt`, letter)}
+                                >
+                                  <Text style={[styles.civicActionLinkText, { color: '#fff' }]}>⬇ Download Notice</Text>
+                                </TouchableOpacity>
+                              </View>
+                              <Text style={[styles.policyText, { fontFamily: Platform.OS === 'web' ? 'monospace' : undefined, fontSize: 11.5 }]}>
+                                {letter}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+
+                {complianceFeed.unaudited_high_reach.length > 0 && (
+                  <View style={{ gap: 10 }}>
+                    <Text style={styles.civicSectionTitle}>🙈 HIDING SEARCH AUDIT LOGS + 100+ OUTSIDE AGENCIES</Text>
+                    {complianceFeed.unaudited_high_reach.slice(0, 15).map(u => (
+                      <TouchableOpacity
+                        key={u.slug}
+                        style={styles.agencyCard}
+                        onPress={() => setSelectedSlug(u.slug)}
+                        activeOpacity={0.85}
+                      >
+                        <View style={styles.cardTopRow}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.agencyName}>{u.agency_name} ({u.state})</Text>
+                            <Text style={styles.agencyLoc}>
+                              {u.organization_count ?? 0} partner agencies · {u.data_retention ? `${u.data_retention}d retention` : 'Retention undisclosed'} · {u.total_cameras ?? 0} cameras
+                            </Text>
+                          </View>
+                          <View style={[styles.auditBadge, styles.alertBadge]}>
+                            <Text style={[styles.auditBadgeText, { color: '#fca5a5' }]}>LOG HIDDEN</Text>
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+              </>
+            ) : null}
+          </View>
+        ) : activeTab === 'retail' ? (
+          <View style={{ gap: 14 }}>
+            <View style={styles.controlsCard}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                <Text style={[styles.controlLabel, { marginTop: 0 }]}>FOIA-EXEMPT PRIVATE &amp; RETAIL SHADOW GRID</Text>
+                <StateDropdown
+                  value={stateFilter}
+                  onChange={setStateFilter}
+                  allLabel="All 30+ States"
+                  options={CIVIC_STATES.map(st => ({ value: st, label: st }))}
+                />
+              </View>
+              <Text style={[styles.policyText, { marginTop: 8, color: '#94a3b8' }]}>
+                Big-box retailers, mall REITs, and HOAs run private ALPR networks outside public-records laws while feeding scans to police. Generate a 1-tap Corporate Privacy Escalation letter below.
+              </Text>
+            </View>
+
+            {retailLoading ? (
+              <View style={styles.loadingBox}>
+                <ActivityIndicator size="large" color="#fbbf24" />
+                <Text style={styles.loadingText}>Indexing private &amp; retail ALPR networks…</Text>
+              </View>
+            ) : retailError ? (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>⚠️ {retailError}</Text>
+                <TouchableOpacity style={styles.retryBtn} onPress={loadRetail}>
+                  <Text style={styles.retryBtnText}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            ) : retailFeed ? (
+              <>
+                <View style={styles.kpiGrid}>
+                  <View style={[styles.kpiCard, { borderColor: '#f59e0b55' }]}>
+                    <Text style={[styles.kpiValue, { color: '#fbbf24' }]}>
+                      {retailFeed.summary.total_private_cameras.toLocaleString()}
+                    </Text>
+                    <Text style={styles.kpiLabel}>Mapped Private / Retail Poles</Text>
+                  </View>
+                  <View style={styles.kpiCard}>
+                    <Text style={styles.kpiValue}>{retailFeed.summary.brands_count}</Text>
+                    <Text style={styles.kpiLabel}>Corporate &amp; HOA Entities</Text>
+                  </View>
+                  <View style={styles.kpiCard}>
+                    <Text style={styles.kpiValue}>{retailFeed.summary.states_count}</Text>
+                    <Text style={styles.kpiLabel}>States Affected</Text>
+                  </View>
+                  <View style={styles.kpiCard}>
+                    <Text style={[styles.kpiValue, { color: '#c084fc' }]}>
+                      {retailFeed.summary.hoa_cameras_count}
+                    </Text>
+                    <Text style={styles.kpiLabel}>HOA &amp; Gate Cameras</Text>
+                  </View>
+                </View>
+
+                <Text style={styles.civicSectionTitle}>CORPORATE RETAIL &amp; LANDLORD SCORECARD</Text>
+                {retailFeed.brands.map(b => {
+                  const rKey = `${b.brand_key}-${b.brand_name}`;
+                  const isOpen = openRetailNoticeKey === rKey;
+                  const letter = buildRetailOptOutText(b);
+                  const firstSample = b.samples?.[0];
+                  return (
+                    <View key={rKey} style={styles.agencyCard}>
+                      <View style={styles.cardTopRow}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.agencyName}>{b.brand_name}</Text>
+                          <Text style={styles.agencyLoc}>
+                            {b.camera_count.toLocaleString()} mapped cameras · {b.states_count} state{b.states_count === 1 ? '' : 's'} · Vendors: {b.vendors.join(', ')}
+                          </Text>
+                        </View>
+                        <View style={[styles.auditBadge, styles.auditBadgeWarn]}>
+                          <Text style={[styles.auditBadgeText, { color: '#fbbf24' }]}>FOIA-EXEMPT</Text>
+                        </View>
+                      </View>
+                      {b.top_cities.length > 0 && (
+                        <Text style={[styles.policyText, { color: '#cbd5e1', marginTop: 4 }]}>
+                          Top hotspots: {b.top_cities.map(c => `${c.city} (${c.count})`).join(' · ')}
+                        </Text>
+                      )}
+                      <View style={styles.civicCardActions}>
+                        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                          <TouchableOpacity
+                            style={[styles.civicActionLink, { backgroundColor: '#78350f', borderColor: '#f59e0b' }]}
+                            onPress={() => setOpenRetailNoticeKey(isOpen ? null : rKey)}
+                          >
+                            <Text style={[styles.civicActionLinkText, { color: '#fde68a' }]}>
+                              {isOpen ? '▲ Hide Privacy Letter' : '📩 1-Tap Corporate Opt-Out / Counsel Letter'}
+                            </Text>
+                          </TouchableOpacity>
+                          {firstSample && (
+                            <TouchableOpacity
+                              style={styles.civicActionLink}
+                              onPress={() => navigate(`/evidence?lat=${firstSample.lat.toFixed(5)}&lon=${firstSample.lon.toFixed(5)}`)}
+                            >
+                              <Text style={styles.civicActionLinkText}>🔎 Inspect Sample Lot →</Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      </View>
+                      {isOpen && (
+                        <View style={[styles.policyBox, { marginTop: 10, borderColor: '#f59e0b66' }]}>
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                            <Text style={[styles.sectionMiniTitle, { color: '#fbbf24', marginBottom: 0 }]}>CORPORATE PRIVACY ESCALATION NOTICE</Text>
+                            <TouchableOpacity
+                              style={[styles.civicActionLink, { backgroundColor: '#b45309' }]}
+                              onPress={() => downloadTextFile(`privacy-notice-${b.brand_key}.txt`, letter)}
+                            >
+                              <Text style={[styles.civicActionLinkText, { color: '#fff' }]}>⬇ Download Notice</Text>
+                            </TouchableOpacity>
+                          </View>
+                          <Text style={[styles.policyText, { fontFamily: Platform.OS === 'web' ? 'monospace' : undefined, fontSize: 11.5 }]}>
+                            {letter}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
               </>
             ) : null}
           </View>
