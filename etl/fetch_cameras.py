@@ -241,6 +241,7 @@ def delete_stale_osm_cameras(conn, live_osm_ids: set[int], bbox: str | None = No
                 """
                 DELETE FROM cameras
                 WHERE source = 'osm'
+                  AND COALESCE(camera_category, 'alpr') = 'alpr'
                   AND osm_id IS NOT NULL
                   AND osm_id > 0
                   AND osm_id != ALL(%s)
@@ -255,6 +256,7 @@ def delete_stale_osm_cameras(conn, live_osm_ids: set[int], bbox: str | None = No
                 """
                 DELETE FROM cameras
                 WHERE source = 'osm'
+                  AND COALESCE(camera_category, 'alpr') = 'alpr'
                   AND osm_id IS NOT NULL
                   AND osm_id != ALL(%s)
                 """,

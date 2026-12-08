@@ -2,20 +2,34 @@
 export const API_BASE = process.env.EXPO_PUBLIC_API_URL
   ?? 'https://fourth-route-production.up.railway.app';
 
+export type CameraCategory = 'alpr' | 'speed' | 'red_light';
+
 export interface Camera {
   id: number;
   lat: number;
   lon: number;
   source: string;
+  camera_category?: CameraCategory;
   operator: string | null;
   direction: number | null;
   confidence: number;
+  notes?: string | null;
+  enforcement_rule?: string | null;
+  fine_range?: string | null;
+  retention_summary?: string | null;
+  program_url?: string | null;
+  status_label?: string | null;
+  city?: string | null;
+  state?: string | null;
 }
 
 export interface CameraOverviewCluster {
   lat: number;
   lon: number;
   count: number;
+  alpr_count?: number;
+  speed_count?: number;
+  red_light_count?: number;
 }
 
 export async function fetchCameraOverview(): Promise<CameraOverviewCluster[]> {
@@ -115,8 +129,63 @@ export interface AgencyCourtCaseRecord {
   summary?: string;
 }
 
+export interface EnforcementProgramRecord {
+  program_key: string;
+  city: string;
+  state: string;
+  agency_name: string;
+  camera_type: 'speed' | 'red_light' | 'speed_and_red_light';
+  vendor: string;
+  status: string;
+  live_date?: string | null;
+  camera_count?: number | null;
+  statute?: string | null;
+  trigger_threshold?: string | null;
+  fine_structure?: string | null;
+  contract_value_usd?: number | null;
+  annual_cost_usd?: number | null;
+  projected_gross_revenue_usd?: number | null;
+  fee_model?: string | null;
+  retention_rule?: string | null;
+  rtor_enforcement: boolean;
+  rtor_notes?: string | null;
+  program_url: string;
+  calibration_url?: string | null;
+  impact_report_url?: string | null;
+  summary: string;
+}
+
+export interface EnforcementHotspotRecord {
+  hotspot_key: string;
+  city: string;
+  state: string;
+  camera_type: 'speed' | 'red_light';
+  intersection: string;
+  lat?: number | null;
+  lon?: number | null;
+  citations_count?: number | null;
+  period_label?: string | null;
+  rtor_share_note?: string | null;
+  source_label: string;
+  source_url: string;
+}
+
+export interface EnforcementFeedResponse {
+  summary: {
+    programs_count: number;
+    live_programs_count: number;
+    speed_cameras_mapped: number;
+    red_light_cameras_mapped: number;
+    alpr_cameras_mapped: number;
+    hotspots_count: number;
+  };
+  programs: EnforcementProgramRecord[];
+  hotspots: EnforcementHotspotRecord[];
+}
+
 export interface CameraAgencyTransparency {
   camera_id: number;
+  camera_category?: CameraCategory;
   statefp?: string;
   state?: string;
   place_name?: string;
@@ -144,6 +213,13 @@ export interface CameraAgencyTransparency {
   portal_last_updated?: string;
   has_verified_portal: boolean;
   data_attribution: string;
+  notes?: string | null;
+  enforcement_rule?: string | null;
+  fine_range?: string | null;
+  retention_summary?: string | null;
+  program_url?: string | null;
+  status_label?: string | null;
+  enforcement_program?: EnforcementProgramRecord | null;
   actions?: AgencyActionRecord[];
   contract?: AgencyContractRecord | null;
   incidents?: AgencyIncidentRecord[];
@@ -180,6 +256,7 @@ export interface CompareResult {
   /** Cameras in the trip's bounding box (context only). */
   cameras_in_area?: number;
   detection_radius_m?: number;
+  avoid_categories?: CameraCategory[];
   privacy_route: {
     distance_miles: number;
     duration_seconds: number;
@@ -187,12 +264,16 @@ export interface CompareResult {
     /** Cameras still on the privacy route (verified). */
     cameras_unavoidable?: number;
     cameras_on_route?: number;
+    speed_on_route?: number;
+    red_light_on_route?: number;
     route: ValhallaRoute;
   } | null;
   standard_route: {
     distance_miles: number;
     duration_seconds: number;
     cameras_on_route?: number;
+    speed_on_route?: number;
+    red_light_on_route?: number;
     route: ValhallaRoute;
   };
   overhead: {
@@ -204,9 +285,14 @@ export interface CompareResult {
 }
 
 export interface CameraLocation {
+  id?: number | null;
   lat: number;
   lon: number;
   operator: string | null;
+  camera_category?: CameraCategory;
+  enforcement_rule?: string | null;
+  fine_range?: string | null;
+  status_label?: string | null;
 }
 
 export interface ValhallaRoute {
@@ -305,6 +391,7 @@ export async function fetchRouteComparison(
   originLat: number, originLon: number,
   destLat: number, destLon: number,
   exclusionRadiusM = 40,
+  avoidCategories: CameraCategory[] = ['alpr'],
 ): Promise<CompareResult> {
   const res = await fetchWithTimeout(`${API_BASE}/route/compare`, {
     method: 'POST',
@@ -314,6 +401,7 @@ export async function fetchRouteComparison(
       dest_lat: destLat, dest_lon: destLon,
       exclusion_radius_m: exclusionRadiusM, fallback: true,
       use_highways: 0.0,
+      avoid_categories: avoidCategories,
     }),
   });
   if (!res.ok) throw routeError(await res.json().catch(() => ({})), res.status, `Compare error: ${res.status}`);
@@ -336,6 +424,7 @@ export async function reportCamera(
   lat: number, lon: number,
   operator?: string, notes?: string,
   placementType?: string, facingDirection?: string,
+  cameraCategory: CameraCategory = 'alpr',
 ): Promise<{ id: number; status: string }> {
   const res = await fetch(`${API_BASE}/cameras/report`, {
     method: 'POST',
@@ -343,6 +432,7 @@ export async function reportCamera(
     body: JSON.stringify({
       lat,
       lon,
+      camera_category: cameraCategory,
       operator,
       notes,
       placement_type: placementType,
@@ -526,4 +616,16 @@ export async function fetchAgencyDetail(slug: string): Promise<AgencyPortalDetai
   } catch {
     return null;
   }
+}
+
+export async function fetchEnforcementFeed(params: {
+  state?: string;
+  cameraType?: string;
+} = {}): Promise<EnforcementFeedResponse> {
+  const qs = new URLSearchParams();
+  if (params.state) qs.set('state', params.state);
+  if (params.cameraType) qs.set('camera_type', params.cameraType);
+  const res = await fetch(`${API_BASE}/enforcement/feed?${qs.toString()}`);
+  if (!res.ok) throw new Error(`Enforcement feed fetch failed (${res.status})`);
+  return res.json();
 }

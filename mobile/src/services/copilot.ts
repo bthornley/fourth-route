@@ -61,14 +61,30 @@ export function unlockCopilotAudio(): boolean {
   }
 }
 
-/** Play an alert chime and optionally speak camera distance. */
-export function triggerCameraAlert(distanceMeters: number, voiceEnabled: boolean): void {
-  playTonePair(880, 1174.66, 150);
+/** Play an alert chime and optionally speak category-specific camera distance. */
+export function triggerCameraAlert(
+  distanceMeters: number,
+  voiceEnabled: boolean,
+  category: 'alpr' | 'speed' | 'red_light' = 'alpr',
+): void {
+  if (category === 'speed') {
+    playTonePair(987.77, 1318.51, 150);
+  } else if (category === 'red_light') {
+    playTonePair(783.99, 1046.50, 160);
+  } else {
+    playTonePair(880, 1174.66, 150);
+  }
   if (!voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
     window.speechSynthesis.cancel();
     const feet = Math.max(50, Math.round((distanceMeters * 3.28084) / 50) * 50);
-    const msg = new SpeechSynthesisUtterance(`License plate camera within ${feet} feet`);
+    let phrase = `License plate camera within ${feet} feet`;
+    if (category === 'speed') {
+      phrase = `Speed camera ahead within ${feet} feet. Check speed.`;
+    } else if (category === 'red_light') {
+      phrase = `Red light and right turn camera ahead within ${feet} feet. Full stop required.`;
+    }
+    const msg = new SpeechSynthesisUtterance(phrase);
     msg.rate = 1.05;
     msg.pitch = 1.0;
     window.speechSynthesis.speak(msg);

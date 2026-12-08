@@ -92,6 +92,7 @@ export function RouteInfoSheet({ result, vehicle, onClear, onOpenLockdown, onUse
   const [copilotActive, setCopilotActive] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [nearestMeters, setNearestMeters] = useState<number | null>(null);
+  const [nearestCat, setNearestCat] = useState<'alpr' | 'speed' | 'red_light'>('alpr');
   const [copilotError, setCopilotError] = useState<string | null>(null);
 
   const watchIdRef = useRef<number | null>(null);
@@ -137,18 +138,24 @@ export function RouteInfoSheet({ result, vehicle, onClear, onOpenLockdown, onUse
 
         const areaCams = result.camera_locations ?? [];
         let minD = Infinity;
+        let closestCat: 'alpr' | 'speed' | 'red_light' = 'alpr';
         for (const cam of areaCams) {
           const d = haversineMeters(lat, lon, cam.lat, cam.lon);
-          if (d < minD) minD = d;
+          const camCat = cam.camera_category || 'alpr';
+          if (d < minD) {
+            minD = d;
+            closestCat = camCat;
+          }
           const key = `${cam.lat.toFixed(5)},${cam.lon.toFixed(5)}`;
           if (d <= 250 && !alertedKeysRef.current.has(key)) {
             alertedKeysRef.current.add(key);
-            triggerCameraAlert(d, voiceEnabled);
+            triggerCameraAlert(d, voiceEnabled, camCat);
           } else if (d > 750 && alertedKeysRef.current.has(key)) {
             alertedKeysRef.current.delete(key);
           }
         }
         setNearestMeters(minD < Infinity ? minD : null);
+        setNearestCat(closestCat);
       },
       (err) => {
         setCopilotError(err.message || 'Location permission required for live chimes.');
@@ -397,6 +404,27 @@ export function RouteInfoSheet({ result, vehicle, onClear, onOpenLockdown, onUse
         </View>
       </View>
 
+      {pr && ((pr.speed_on_route ?? 0) > 0 || (pr.red_light_on_route ?? 0) > 0) && (
+        <View
+          style={{
+            backgroundColor: '#f59e0b18',
+            borderWidth: 1,
+            borderColor: '#f59e0b55',
+            borderRadius: 8,
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            marginBottom: 8,
+          }}
+        >
+          <Text style={{ color: '#fcd34d', fontSize: 11.5, fontWeight: '600', textAlign: 'center' }}>
+            {(pr.speed_on_route ?? 0) > 0 ? `⚡ ${pr.speed_on_route} Speed Cam${pr.speed_on_route === 1 ? '' : 's'}` : ''}
+            {(pr.speed_on_route ?? 0) > 0 && (pr.red_light_on_route ?? 0) > 0 ? ' · ' : ''}
+            {(pr.red_light_on_route ?? 0) > 0 ? `🚦 ${pr.red_light_on_route} Red-Light / RTOR Cam${pr.red_light_on_route === 1 ? '' : 's'}` : ''}
+            {' on route — use Dash Copilot for chimes'}
+          </Text>
+        </View>
+      )}
+
       {/* ── Real-Time Navigation & Turn-by-Turn ── */}
       <View style={styles.navSection}>
         <View style={styles.navHeaderRow}>
@@ -518,7 +546,7 @@ export function RouteInfoSheet({ result, vehicle, onClear, onOpenLockdown, onUse
             <Text style={styles.copilotStatusText}>
               {nearestMeters !== null
                 ? nearestMeters <= 250
-                  ? `⚠️ ALPR camera within ${Math.round(nearestMeters * 3.28084)} ft!`
+                  ? `${nearestCat === 'speed' ? '⚡ Speed camera' : nearestCat === 'red_light' ? '🚦 Red-light/RTOR camera' : '⚠️ ALPR camera'} within ${Math.round(nearestMeters * 3.28084)} ft!`
                   : `🛡️ Scanning corridor (${(nearestMeters / 1609.34).toFixed(2)} mi to nearest camera) · Keep screen open`
                 : '🛰️ Waiting for GPS fix… (100% on-device, zero server logging)'}
             </Text>

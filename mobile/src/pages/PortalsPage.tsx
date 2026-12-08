@@ -16,6 +16,7 @@ import {
   fetchAgencies,
   fetchAgencyDetail,
   fetchCivicFeed,
+  fetchEnforcementFeed,
   AgencyPortalSummaryItem,
   AgencyPortalDetail,
   AgencyDirectorySummary,
@@ -23,6 +24,8 @@ import {
   AgencySortKey,
   AgencyAuditFilter,
   CivicFeedResponse,
+  EnforcementFeedResponse,
+  EnforcementProgramRecord,
 } from '../services/api';
 import { classifySharingPartners } from '../utils/networkIntelligence';
 
@@ -67,7 +70,41 @@ const STATE_RECORDS_LAWS: Record<string, string> = {
   NC: 'the North Carolina Public Records Law (N.C.G.S. § 132-1 et seq.)',
   GA: 'the Georgia Open Records Act (O.C.G.A. § 50-18-70 et seq.)',
   AZ: 'Arizona Public Records Law (A.R.S. § 39-121 et seq.)',
+  DC: 'the D.C. Freedom of Information Act (D.C. Code § 2-531 et seq.)',
+  MD: 'the Maryland Public Information Act (Md. Code, Gen. Prov. § 4-101 et seq.)',
 };
+
+function buildEnforcementFoiaText(prog: EnforcementProgramRecord): string {
+  const law = STATE_RECORDS_LAWS[prog.state] || `${prog.state} state public records law`;
+  const lines = [
+    `To: Public Records Officer / Custodian of Records, ${prog.agency_name}`,
+    `Subject: Public Records Request — Automated Traffic Enforcement Calibration, Timing & Data Purge Logs (${prog.city})`,
+    ``,
+    `Pursuant to ${law}, I hereby request electronic copies of the following records covering ${prog.agency_name}'s automated enforcement program (${prog.vendor}):`,
+    ``,
+    `1. All radar, LiDAR, loop sensor, and optical calibration/accuracy certification logs from the past 12 months.`,
+    `2. The complete vendor service contract, monthly fee invoices, and revenue/expenditure accounting showing disbursements to ${prog.vendor} and allocations to street-calming funds.`,
+  ];
+  if (prog.rtor_enforcement || prog.camera_type !== 'speed') {
+    lines.push(
+      `3. Signal yellow-change and all-red clearance interval timing logs, plus engineering justification studies for any Right-Turn-on-Red enforced intersections.`,
+    );
+  }
+  if (prog.statute?.includes('AB 645') || prog.state === 'CA') {
+    lines.push(
+      `4. Audit logs and vendor attestation confirming automatic deletion of non-violation rear-plate captures within 5 business days as required by Cal. Veh. Code § 22425 (AB 645), plus the latest annual equity & collision impact report.`,
+    );
+  } else {
+    lines.push(
+      `4. Data retention schedules, outside agency data-sharing restrictions, and annual safety/collision impact evaluations.`,
+    );
+  }
+  lines.push(
+    ``,
+    `Please deliver responsive records electronically in native format (PDF/CSV). Thank you.`,
+  );
+  return lines.join('\n');
+}
 
 function buildFoiaRequestText(detail: AgencyPortalDetail): string {
   const law = STATE_RECORDS_LAWS[detail.state] || `${detail.state} state public records law`;
@@ -100,7 +137,7 @@ function buildFoiaRequestText(detail: AgencyPortalDetail): string {
   ].join('\n');
 }
 
-const CIVIC_STATES = ['CA', 'WA', 'OR', 'CO', 'TX', 'IL', 'KS', 'MI', 'FL', 'NY', 'OH', 'UT', 'VA'];
+const CIVIC_STATES = ['CA', 'WA', 'OR', 'CO', 'TX', 'IL', 'DC', 'MD', 'KS', 'MI', 'FL', 'NY', 'OH', 'UT', 'VA'];
 
 function StateDropdown({
   value,
@@ -143,7 +180,7 @@ function StateDropdown({
 }
 
 function readUrlParams(): {
-  tab: 'portals' | 'civic';
+  tab: 'portals' | 'civic' | 'enforcement';
   state: string;
   q: string;
   sort: AgencySortKey;
@@ -166,8 +203,9 @@ function readUrlParams(): {
   const validAudits: AgencyAuditFilter[] = ['all', 'unaudited', 'audited'];
   const rawSort = (sp.get('sort') || 'retention') as AgencySortKey;
   const rawAudit = (sp.get('audit') || 'all') as AgencyAuditFilter;
+  const rawTab = sp.get('tab');
   return {
-    tab: sp.get('tab') === 'civic' ? 'civic' : 'portals',
+    tab: rawTab === 'civic' ? 'civic' : rawTab === 'enforcement' ? 'enforcement' : 'portals',
     state: (sp.get('state') || '').toUpperCase().slice(0, 2),
     q: sp.get('q') || '',
     sort: validSorts.includes(rawSort) ? rawSort : 'retention',
@@ -179,7 +217,7 @@ function readUrlParams(): {
 export function PortalsPage({ navigate }: Props) {
   const initial = useMemo(() => readUrlParams(), []);
 
-  const [activeTab, setActiveTab] = useState<'portals' | 'civic'>(initial.tab);
+  const [activeTab, setActiveTab] = useState<'portals' | 'civic' | 'enforcement'>(initial.tab);
   const [stateFilter, setStateFilter] = useState<string>(initial.state);
   const [searchText, setSearchText] = useState<string>(initial.q);
   const [debouncedQuery, setDebouncedQuery] = useState<string>(initial.q);
@@ -197,6 +235,12 @@ export function PortalsPage({ navigate }: Props) {
   const [civicFeed, setCivicFeed] = useState<CivicFeedResponse | null>(null);
   const [civicLoading, setCivicLoading] = useState<boolean>(false);
   const [civicError, setCivicError] = useState<string | null>(null);
+
+  const [enforcementFeed, setEnforcementFeed] = useState<EnforcementFeedResponse | null>(null);
+  const [enforcementLoading, setEnforcementLoading] = useState<boolean>(false);
+  const [enforcementError, setEnforcementError] = useState<string | null>(null);
+  const [enfTypeFilter, setEnfTypeFilter] = useState<'all' | 'speed' | 'red_light'>('all');
+  const [openEnfFoiaKey, setOpenEnfFoiaKey] = useState<string | null>(null);
 
   const [selectedSlug, setSelectedSlug] = useState<string>(initial.agency);
   const [detail, setDetail] = useState<AgencyPortalDetail | null>(null);
@@ -219,6 +263,7 @@ export function PortalsPage({ navigate }: Props) {
     if (typeof window === 'undefined' || window.location.pathname !== '/portals') return;
     const sp = new URLSearchParams();
     if (activeTab === 'civic') sp.set('tab', 'civic');
+    if (activeTab === 'enforcement') sp.set('tab', 'enforcement');
     if (stateFilter) sp.set('state', stateFilter);
     if (debouncedQuery) sp.set('q', debouncedQuery);
     if (sortBy !== 'retention') sp.set('sort', sortBy);
@@ -248,6 +293,29 @@ export function PortalsPage({ navigate }: Props) {
       loadCivic();
     }
   }, [activeTab, loadCivic]);
+
+  // Load speed & red-light enforcement feed when Enforcement tab is open
+  const loadEnforcement = useCallback(async () => {
+    setEnforcementLoading(true);
+    setEnforcementError(null);
+    try {
+      const res = await fetchEnforcementFeed({
+        state: stateFilter || undefined,
+        cameraType: enfTypeFilter === 'all' ? undefined : enfTypeFilter,
+      });
+      setEnforcementFeed(res);
+    } catch (e: any) {
+      setEnforcementError(e?.message || 'Unable to load speed & red-light camera programs right now.');
+    } finally {
+      setEnforcementLoading(false);
+    }
+  }, [stateFilter, enfTypeFilter]);
+
+  useEffect(() => {
+    if (activeTab === 'enforcement') {
+      loadEnforcement();
+    }
+  }, [activeTab, loadEnforcement]);
 
   // Fetch initial/filtered directory
   const loadDirectory = useCallback(async () => {
@@ -401,7 +469,20 @@ export function PortalsPage({ navigate }: Props) {
             onPress={() => setActiveTab('portals')}
           >
             <Text style={[styles.modeTabText, activeTab === 'portals' && styles.modeTabTextActive]}>
-              🔍 Transparency Portals
+              🔍 ALPR Portals
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.modeTabBtn, activeTab === 'enforcement' && styles.modeTabBtnActive]}
+            onPress={() => {
+              setActiveTab('enforcement');
+              try {
+                track('enforcement_tab_opened');
+              } catch {}
+            }}
+          >
+            <Text style={[styles.modeTabText, activeTab === 'enforcement' && styles.modeTabTextActive]}>
+              🚦 Speed &amp; Red-Light
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -414,12 +495,236 @@ export function PortalsPage({ navigate }: Props) {
             }}
           >
             <Text style={[styles.modeTabText, activeTab === 'civic' && styles.modeTabTextActive]}>
-              ⚖️ Legal Actions &amp; Contracts
+              ⚖️ Legal &amp; Contracts
             </Text>
           </TouchableOpacity>
         </View>
 
-        {activeTab === 'civic' ? (
+        {activeTab === 'enforcement' ? (
+          <View style={{ gap: 14 }}>
+            <View style={styles.controlsCard}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                <Text style={[styles.controlLabel, { marginTop: 0 }]}>SPEED &amp; RED-LIGHT FILTER</Text>
+                <StateDropdown
+                  value={stateFilter}
+                  onChange={setStateFilter}
+                  allLabel="All Tracked States"
+                  options={CIVIC_STATES.map(st => ({ value: st, label: st }))}
+                />
+              </View>
+              <View style={[styles.auditRow, { marginTop: 10 }]}>
+                {(
+                  [
+                    ['all', 'All Enforcement'],
+                    ['speed', '⚡ Speed Cameras'],
+                    ['red_light', '🚦 Red-Light & RTOR'],
+                  ] as const
+                ).map(([key, label]) => {
+                  const active = enfTypeFilter === key;
+                  return (
+                    <TouchableOpacity
+                      key={key}
+                      style={[styles.auditPill, active && styles.auditPillActive]}
+                      onPress={() => setEnfTypeFilter(key)}
+                    >
+                      <Text style={[styles.auditPillText, active && styles.auditPillTextActive]}>{label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            {enforcementLoading ? (
+              <View style={styles.loadingBox}>
+                <ActivityIndicator size="large" color="#fbbf24" />
+                <Text style={styles.loadingText}>Loading speed &amp; red-light camera programs…</Text>
+              </View>
+            ) : enforcementError ? (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>⚠️ {enforcementError}</Text>
+                <TouchableOpacity style={styles.retryBtn} onPress={loadEnforcement}>
+                  <Text style={styles.retryBtnText}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            ) : enforcementFeed ? (
+              <>
+                <View style={styles.kpiGrid}>
+                  <View style={styles.kpiCard}>
+                    <Text style={[styles.kpiValue, { color: '#fbbf24' }]}>
+                      {enforcementFeed.summary.speed_cameras_mapped.toLocaleString()}
+                    </Text>
+                    <Text style={styles.kpiLabel}>Mapped Speed Cameras</Text>
+                  </View>
+                  <View style={[styles.kpiCard, { borderColor: '#a855f755' }]}>
+                    <Text style={[styles.kpiValue, { color: '#c084fc' }]}>
+                      {enforcementFeed.summary.red_light_cameras_mapped.toLocaleString()}
+                    </Text>
+                    <Text style={styles.kpiLabel}>Red-Light / RTOR Cams</Text>
+                  </View>
+                  <View style={styles.kpiCard}>
+                    <Text style={[styles.kpiValue, { color: '#4ade80' }]}>
+                      {enforcementFeed.summary.live_programs_count}
+                    </Text>
+                    <Text style={styles.kpiLabel}>Live Municipal Programs</Text>
+                  </View>
+                  <View style={styles.kpiCard}>
+                    <Text style={styles.kpiValue}>{enforcementFeed.summary.hotspots_count}</Text>
+                    <Text style={styles.kpiLabel}>Ticket Hotspots Tracked</Text>
+                  </View>
+                </View>
+
+                <Text style={styles.civicSectionTitle}>MUNICIPAL SPEED, RED-LIGHT &amp; RTOR PROGRAMS</Text>
+                {enforcementFeed.programs.map(prog => {
+                  const isLive = prog.status === 'live';
+                  const isFoiaOpen = openEnfFoiaKey === prog.program_key;
+                  const foiaKey = `enf-foia-${prog.program_key}`;
+                  return (
+                    <View key={prog.program_key} style={styles.agencyCard}>
+                      <View style={styles.cardTopRow}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.agencyName}>
+                            {prog.city}, {prog.state} · {prog.vendor}
+                          </Text>
+                          <Text style={styles.agencyLoc}>
+                            {prog.agency_name}
+                            {prog.camera_count ? ` · ${prog.camera_count} locations` : ''}
+                            {prog.statute ? ` · ${prog.statute}` : ''}
+                          </Text>
+                        </View>
+                        <View style={[styles.auditBadge, isLive ? styles.auditBadgeOk : styles.auditBadgeWarn]}>
+                          <Text style={[styles.auditBadgeText, { color: isLive ? '#4ade80' : '#fbbf24' }]}>
+                            {prog.live_date === '2026-12-07' ? 'LIVE DEC 7' : prog.status.toUpperCase()}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <Text style={styles.policyText}>{prog.summary}</Text>
+
+                      <View style={[styles.detailGrid, { marginTop: 10 }]}>
+                        {prog.trigger_threshold && (
+                          <View style={styles.detailMetric}>
+                            <Text style={styles.detailMetricLabel}>Trigger Rule</Text>
+                            <Text style={[styles.detailMetricVal, { fontSize: 12.5 }]}>{prog.trigger_threshold}</Text>
+                          </View>
+                        )}
+                        {prog.fine_structure && (
+                          <View style={styles.detailMetric}>
+                            <Text style={styles.detailMetricLabel}>Fine / Points</Text>
+                            <Text style={[styles.detailMetricVal, { fontSize: 12.5 }]}>{prog.fine_structure}</Text>
+                          </View>
+                        )}
+                        {(prog.contract_value_usd || prog.annual_cost_usd || prog.projected_gross_revenue_usd) && (
+                          <View style={styles.detailMetric}>
+                            <Text style={styles.detailMetricLabel}>Vendor Spend / Revenue</Text>
+                            <Text style={[styles.detailMetricVal, { fontSize: 12.5 }]}>
+                              {prog.contract_value_usd ? `$${prog.contract_value_usd.toLocaleString()} contract` : ''}
+                              {prog.annual_cost_usd ? `~$${prog.annual_cost_usd.toLocaleString()}/yr ops` : ''}
+                              {prog.projected_gross_revenue_usd ? ` · ~$${prog.projected_gross_revenue_usd.toLocaleString()}/yr proj. gross` : ''}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+
+                      {prog.retention_rule && (
+                        <View style={[styles.policyBox, { marginTop: 8 }]}>
+                          <Text style={styles.sectionMiniTitle}>DATA RETENTION &amp; PRIVACY GUARDRAIL</Text>
+                          <Text style={styles.policyText}>{prog.retention_rule}</Text>
+                        </View>
+                      )}
+
+                      {prog.rtor_enforcement && prog.rtor_notes && (
+                        <View style={[styles.policyBox, { marginTop: 8, borderColor: '#a855f755' }]}>
+                          <Text style={[styles.sectionMiniTitle, { color: '#c084fc' }]}>🚦 RIGHT-TURN-ON-RED (RTOR) WARNING</Text>
+                          <Text style={styles.policyText}>{prog.rtor_notes}</Text>
+                        </View>
+                      )}
+
+                      <View style={styles.civicCardActions}>
+                        <TouchableOpacity
+                          style={styles.civicActionLink}
+                          onPress={() => setOpenEnfFoiaKey(isFoiaOpen ? null : prog.program_key)}
+                        >
+                          <Text style={styles.civicActionLinkText}>
+                            {isFoiaOpen ? '▲ Hide Calibration & Purge FOIA' : '📝 1-Tap Calibration & Purge FOIA'}
+                          </Text>
+                        </TouchableOpacity>
+                        <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
+                          {prog.calibration_url && (
+                            <TouchableOpacity onPress={() => Linking.openURL(prog.calibration_url!)}>
+                              <Text style={[styles.sourceCiteText, { color: '#4ade80' }]}>Calibration Reports ↗</Text>
+                            </TouchableOpacity>
+                          )}
+                          <TouchableOpacity onPress={() => Linking.openURL(prog.program_url)}>
+                            <Text style={styles.sourceCiteText}>City Program ↗</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+
+                      {isFoiaOpen && (
+                        <View style={[styles.policyBox, { marginTop: 10, borderColor: '#fbbf2466' }]}>
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                            <Text style={[styles.sectionMiniTitle, { color: '#fbbf24', marginBottom: 0 }]}>
+                              TICKET AUDIT &amp; STATUTORY PURGE REQUEST ({prog.state})
+                            </Text>
+                            <TouchableOpacity
+                              style={[styles.civicActionLink, { backgroundColor: '#b45309' }]}
+                              onPress={() => {
+                                if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                                  navigator.clipboard.writeText(buildEnforcementFoiaText(prog));
+                                  setCopiedShareKey(foiaKey);
+                                  setTimeout(() => setCopiedShareKey(prev => (prev === foiaKey ? null : prev)), 2200);
+                                }
+                              }}
+                            >
+                              <Text style={[styles.civicActionLinkText, { color: '#fff' }]}>
+                                {copiedShareKey === foiaKey ? '✓ Copied Letter' : '📋 Copy Request'}
+                              </Text>
+                            </TouchableOpacity>
+                          </View>
+                          <Text style={[styles.policyText, { fontFamily: Platform.OS === 'web' ? 'monospace' : undefined, fontSize: 11.5 }]}>
+                            {buildEnforcementFoiaText(prog)}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+
+                {enforcementFeed.hotspots.length > 0 && (
+                  <View style={{ gap: 10 }}>
+                    <Text style={styles.civicSectionTitle}>HIGH-VOLUME CITATION &amp; RTOR INTERSECTIONS</Text>
+                    {enforcementFeed.hotspots.map(hs => (
+                      <View key={hs.hotspot_key} style={styles.agencyCard}>
+                        <View style={styles.cardTopRow}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.agencyName}>{hs.intersection}</Text>
+                            <Text style={styles.agencyLoc}>
+                              {hs.city}, {hs.state} · {hs.camera_type === 'red_light' ? '🚦 Red-Light / RTOR' : '⚡ Speed Camera'}
+                            </Text>
+                          </View>
+                          {hs.citations_count !== null && hs.citations_count !== undefined && (
+                            <View style={[styles.auditBadge, styles.auditBadgeWarn]}>
+                              <Text style={[styles.auditBadgeText, { color: '#fbbf24' }]}>
+                                {hs.citations_count.toLocaleString()} {hs.period_label?.includes('single-day') ? 'in 1 day' : 'citations/viol.'}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                        {hs.period_label && <Text style={styles.policyText}>{hs.period_label}</Text>}
+                        {hs.rtor_share_note && <Text style={[styles.policyText, { color: '#94a3b8', marginTop: 3 }]}>{hs.rtor_share_note}</Text>}
+                        <View style={styles.civicCardActions}>
+                          <TouchableOpacity onPress={() => Linking.openURL(hs.source_url)}>
+                            <Text style={styles.sourceCiteText}>Source: {hs.source_label} ↗</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </>
+            ) : null}
+          </View>
+        ) : activeTab === 'civic' ? (
           <View style={{ gap: 14 }}>
             {/* State Dropdown Filter for Civic Feed */}
             <View style={styles.controlsCard}>

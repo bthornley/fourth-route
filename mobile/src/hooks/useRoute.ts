@@ -6,6 +6,7 @@ import {
   routeToGeoJSON,
   CompareResult,
   Camera,
+  CameraCategory,
 } from '../services/api';
 import { VehicleType } from '../services/fuel';
 
@@ -37,12 +38,13 @@ export function useRoute() {
     destLat: number, destLon: number,
     exclusionRadiusM = 120,
     vehicle: VehicleType = 'gas_avg',
+    avoidCategories: CameraCategory[] = ['alpr'],
   ) => {
     const reqId = ++activeReqId.current;
     setState(s => ({ ...s, loading: true, error: null, vehicle }));
     try {
       const result = await fetchRouteComparison(
-        originLat, originLon, destLat, destLon, exclusionRadiusM,
+        originLat, originLon, destLat, destLon, exclusionRadiusM, avoidCategories,
       );
       if (reqId !== activeReqId.current) return;
 

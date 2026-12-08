@@ -232,11 +232,12 @@ export default function App() {
         visible={!!reportModal}
         lat={reportModal.lat}
         lon={reportModal.lon}
-        onSubmit={async (lat, lon, operator, notes, placementType, facingDirection) => {
+        onSubmit={async (lat, lon, operator, notes, placementType, facingDirection, cameraCategory) => {
           const { reportCamera } = await import('./src/services/api');
-          await reportCamera(lat, lon, operator, notes, placementType, facingDirection);
+          await reportCamera(lat, lon, operator, notes, placementType, facingDirection, cameraCategory);
           try {
             track('camera_reported', {
+              camera_category: cameraCategory || 'alpr',
               operator: operator || 'unknown',
               placement_type: placementType || 'unspecified',
             });

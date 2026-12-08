@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { track } from '@vercel/analytics';
 import { VehicleType, VEHICLE_PROFILES } from '../services/fuel';
-import { geocodeSearch, reverseGeocode } from '../services/api';
+import { geocodeSearch, reverseGeocode, CameraCategory } from '../services/api';
 
 interface Props {
   onRoute: (
@@ -13,6 +13,7 @@ interface Props {
     destLat: number, destLon: number,
     radiusM: number,
     vehicle: VehicleType,
+    avoidCategories?: CameraCategory[],
   ) => void;
   onClear: () => void;
   loading: boolean;
@@ -400,6 +401,7 @@ export function SearchPanel({
   const [dest,    setDest]    = useState<GeoResult | null>(null);
   const [radiusM, setRadiusM] = useState(120);
   const [vehicle, setVehicle] = useState<VehicleType>('gas_avg');
+  const [avoidEnforcement, setAvoidEnforcement] = useState(false);
   const [showOpts, setShowOpts] = useState(false);
   const [internalCollapsed, setInternalCollapsed] = useState(false);
   const [locLoading, setLocLoading] = useState(false);
@@ -488,10 +490,11 @@ export function SearchPanel({
 
   const handleGo = () => {
     if (!canRoute) return;
+    const avoidCats: CameraCategory[] = avoidEnforcement ? ['alpr', 'speed', 'red_light'] : ['alpr'];
     onRoute(
       parseFloat(origin!.lat), parseFloat(origin!.lon),
       parseFloat(dest!.lat),   parseFloat(dest!.lon),
-      radiusM, vehicle,
+      radiusM, vehicle, avoidCats,
     );
     setCollapsed(true); // shrink panel so map is visible
   };
@@ -513,10 +516,11 @@ export function SearchPanel({
     if (selectedState !== demoState) {
       handleStateSelect(demoState);
     }
+    const avoidCats: CameraCategory[] = avoidEnforcement ? ['alpr', 'speed', 'red_light'] : ['alpr'];
     onRoute(
       demo.originLat, demo.originLon,
       demo.destLat, demo.destLon,
-      radiusM, vehicle,
+      radiusM, vehicle, avoidCats,
     );
     setCollapsed(true);
     try {
@@ -794,12 +798,33 @@ export function SearchPanel({
         activeOpacity={0.7}
       >
         <Text style={styles.optsToggleText}>
-          {showOpts ? '▲ Hide vehicle & radius' : `⚙️ ${VEHICLE_PROFILES[vehicle].emoji} ${VEHICLE_PROFILES[vehicle].label} · ${radiusM}m radius`}
+          {showOpts ? '▲ Hide vehicle, radius & camera mode' : `⚙️ ${VEHICLE_PROFILES[vehicle].emoji} ${VEHICLE_PROFILES[vehicle].label} · ${radiusM}m${avoidEnforcement ? ' · Avoid Speed/Red-Light' : ''}`}
         </Text>
       </TouchableOpacity>
 
       {showOpts && (
         <View style={{ zIndex: 1 }}>
+          <View style={styles.row}>
+            <Text style={styles.label}>Avoidance mode</Text>
+            <View style={styles.chipRow}>
+              <TouchableOpacity
+                style={[styles.chip, !avoidEnforcement && styles.chipVehicle]}
+                onPress={() => setAvoidEnforcement(false)}
+              >
+                <Text style={[styles.chipText, !avoidEnforcement && styles.chipTextOn]}>
+                  🔴 ALPR Only (Alert Speed/Red-Light)
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.chip, avoidEnforcement && styles.chipVehicle]}
+                onPress={() => setAvoidEnforcement(true)}
+              >
+                <Text style={[styles.chipText, avoidEnforcement && styles.chipTextOn]}>
+                  ⚡+🚦 Avoid ALPR + Speed/Red-Light
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
           <View style={styles.row}>
             <Text style={styles.label}>Vehicle</Text>
             <View style={styles.chipRow}>

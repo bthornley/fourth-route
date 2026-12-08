@@ -1,9 +1,17 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { track } from '@vercel/analytics';
-import { Camera, CameraLocation, CameraOverviewCluster, API_BASE, fetchCameraAgency, fetchCameraOverview } from '../services/api';
+import { Camera, CameraLocation, CameraOverviewCluster, CameraCategory, API_BASE, fetchCameraAgency, fetchCameraOverview } from '../services/api';
 import { classifySharingPartners, getVendorEcosystemNote } from '../utils/networkIntelligence';
+
+const CATEGORY_COLOR_EXPR: any = [
+  'match',
+  ['coalesce', ['get', 'camera_category'], 'alpr'],
+  'speed', '#f59e0b',
+  'red_light', '#a855f7',
+  '#E74C3C',
+];
 
 interface Props {
   privacyLine: [number, number][];
@@ -25,6 +33,11 @@ export function MapView({ privacyLine, standardLine, cameras, onMapLongPress, fl
   const mapContainer = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const hasTrackedBrowse = useRef(false);
+  const [visibleCategories, setVisibleCategories] = useState<Record<CameraCategory, boolean>>({
+    alpr: true,
+    speed: true,
+    red_light: true,
+  });
 
   // ── Fly to state when selected ─────────────────────────────────────────────
   useEffect(() => {
@@ -150,11 +163,11 @@ export function MapView({ privacyLine, standardLine, cameras, onMapLongPress, fl
             10, 9.0,
             13, 13.0,
           ],
-          'circle-color': '#E74C3C',
+          'circle-color': CATEGORY_COLOR_EXPR,
           'circle-opacity': [
             'interpolate', ['linear'], ['zoom'],
-            7.5, 0.07,
-            12, 0.16,
+            7.5, 0.08,
+            12, 0.18,
           ],
         },
       });
@@ -166,20 +179,20 @@ export function MapView({ privacyLine, standardLine, cameras, onMapLongPress, fl
         paint: {
           'circle-radius': [
             'interpolate', ['linear'], ['zoom'],
-            7.5, 3.0,
-            10, 4.2,
-            13, 5.5,
-            16, 7.5,
+            7.5, 3.2,
+            10, 4.5,
+            13, 5.8,
+            16, 7.8,
           ],
-          'circle-color': '#E74C3C',
+          'circle-color': CATEGORY_COLOR_EXPR,
           'circle-stroke-width': [
             'interpolate', ['linear'], ['zoom'],
-            7.5, 0.8,
-            11, 1.4,
-            14, 2.0,
+            7.5, 0.9,
+            11, 1.5,
+            14, 2.2,
           ],
           'circle-stroke-color': '#ffffff',
-          'circle-opacity': 0.92,
+          'circle-opacity': 0.94,
         },
       });
 
@@ -317,6 +330,136 @@ export function MapView({ privacyLine, standardLine, cameras, onMapLongPress, fl
         if (camId) {
           const agency = await fetchCameraAgency(camId);
           if (agency) {
+            if (agency.camera_category && agency.camera_category !== 'alpr') {
+              const isRedLight = agency.camera_category === 'red_light';
+              try {
+                track('enforcement_camera_inspected', { category: agency.camera_category });
+              } catch {}
+              container.innerHTML = '';
+
+              const headerRow = document.createElement('div');
+              headerRow.style.display = 'flex';
+              headerRow.style.alignItems = 'flex-start';
+              headerRow.style.justifyContent = 'space-between';
+              headerRow.style.gap = '6px';
+              headerRow.style.marginBottom = '4px';
+
+              const nameEl = document.createElement('div');
+              nameEl.style.fontWeight = '700';
+              nameEl.style.fontSize = '13px';
+              nameEl.style.color = '#0f172a';
+              nameEl.style.lineHeight = '1.25';
+              nameEl.textContent = agency.operator || props.operator || (isRedLight ? 'Red-Light / RTOR Camera' : 'Speed Safety Camera');
+              headerRow.appendChild(nameEl);
+
+              const badge = document.createElement('span');
+              badge.style.background = isRedLight ? '#faf5ff' : '#fffbeb';
+              badge.style.color = isRedLight ? '#7e22ce' : '#b45309';
+              badge.style.fontSize = '9px';
+              badge.style.fontWeight = '700';
+              badge.style.padding = '2px 6px';
+              badge.style.borderRadius = '10px';
+              badge.style.border = `1px solid ${isRedLight ? '#d8b4fe' : '#fde68a'}`;
+              badge.style.whiteSpace = 'nowrap';
+              badge.textContent = isRedLight ? '🚦 RED-LIGHT / RTOR' : '⚡ SPEED CAM';
+              headerRow.appendChild(badge);
+              container.appendChild(headerRow);
+
+              const subRow = document.createElement('div');
+              subRow.style.fontSize = '11px';
+              subRow.style.color = '#64748b';
+              subRow.style.marginBottom = '8px';
+              subRow.textContent = [agency.status_label, agency.jurisdiction_name].filter(Boolean).join(' · ') || 'Automated traffic enforcement';
+              container.appendChild(subRow);
+
+              const grid = document.createElement('div');
+              grid.style.background = '#f8fafc';
+              grid.style.border = '1px solid #e2e8f0';
+              grid.style.borderRadius = '6px';
+              grid.style.padding = '6px 8px';
+              grid.style.marginBottom = '8px';
+              grid.style.display = 'flex';
+              grid.style.flexDirection = 'column';
+              grid.style.gap = '5px';
+              grid.style.fontSize = '11px';
+
+              const addRow = (lbl: string, val: string) => {
+                const row = document.createElement('div');
+                const l = document.createElement('span');
+                l.style.color = '#64748b';
+                l.style.fontSize = '10px';
+                l.style.display = 'block';
+                l.textContent = lbl;
+                const v = document.createElement('strong');
+                v.style.color = '#0f172a';
+                v.textContent = val;
+                row.appendChild(l);
+                row.appendChild(v);
+                grid.appendChild(row);
+              };
+
+              if (agency.enforcement_rule) addRow('Trigger / Rule:', agency.enforcement_rule);
+              if (agency.fine_range) addRow('Penalty / Points:', agency.fine_range);
+              if (agency.retention_summary) addRow('Privacy / Purge Rule:', agency.retention_summary);
+              if (agency.notes) addRow('Corridor Details:', agency.notes);
+              container.appendChild(grid);
+
+              if (agency.enforcement_program) {
+                const ep = agency.enforcement_program;
+                const progBox = document.createElement('div');
+                progBox.style.background = '#eff6ff';
+                progBox.style.border = '1px solid #bfdbfe';
+                progBox.style.borderRadius = '6px';
+                progBox.style.padding = '5px 8px';
+                progBox.style.marginBottom = '6px';
+                progBox.style.fontSize = '10.5px';
+                progBox.style.color = '#1e3a8a';
+                progBox.textContent = `📄 ${ep.agency_name} · Vendor: ${ep.vendor}${ep.statute ? ` (${ep.statute})` : ''}`;
+                container.appendChild(progBox);
+              }
+
+              const hubBtn = document.createElement('a');
+              hubBtn.href = `/portals?tab=enforcement${agency.state ? `&state=${encodeURIComponent(agency.state)}` : ''}`;
+              hubBtn.style.display = 'block';
+              hubBtn.style.textAlign = 'center';
+              hubBtn.style.background = '#0f172a';
+              hubBtn.style.color = '#fcd34d';
+              hubBtn.style.fontWeight = '700';
+              hubBtn.style.fontSize = '10.5px';
+              hubBtn.style.padding = '6px 8px';
+              hubBtn.style.borderRadius = '5px';
+              hubBtn.style.border = '1px solid #334155';
+              hubBtn.style.textDecoration = 'none';
+              hubBtn.style.marginBottom = '6px';
+              hubBtn.textContent = '⚖️ Audit Vendor, Fines & Calibration FOIA →';
+              hubBtn.addEventListener('click', (ev) => {
+                ev.preventDefault();
+                window.history.pushState(null, '', hubBtn.getAttribute('href')!);
+                window.dispatchEvent(new PopStateEvent('popstate'));
+              });
+              container.appendChild(hubBtn);
+
+              if (agency.program_url || agency.enforcement_program?.calibration_url) {
+                const ext = document.createElement('a');
+                ext.href = agency.enforcement_program?.calibration_url || agency.program_url || '#';
+                ext.target = '_blank';
+                ext.rel = 'noopener noreferrer';
+                ext.style.display = 'block';
+                ext.style.textAlign = 'center';
+                ext.style.background = '#2563eb';
+                ext.style.color = '#ffffff';
+                ext.style.fontWeight = '600';
+                ext.style.fontSize = '10.5px';
+                ext.style.padding = '5px 8px';
+                ext.style.borderRadius = '5px';
+                ext.style.textDecoration = 'none';
+                ext.style.marginBottom = '4px';
+                ext.textContent = agency.enforcement_program?.calibration_url ? 'Official City Calibration Logs ↗' : 'Official City Program Page ↗';
+                container.appendChild(ext);
+              }
+              return;
+            }
+
             try {
               track('camera_dossier_viewed', {
                 has_verified_portal: agency.has_verified_portal,
@@ -874,11 +1017,83 @@ export function MapView({ privacyLine, standardLine, cameras, onMapLongPress, fl
     else m.once('load', update);
   }, [userLocation]);
 
+  // ── Filter displayed camera layers dynamically ───────────────────────────
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !m.isStyleLoaded()) return;
+    const active = (['alpr', 'speed', 'red_light'] as CameraCategory[]).filter(c => visibleCategories[c]);
+    const filterExpr: any = active.length === 0
+      ? ['==', ['get', 'camera_category'], '__none__']
+      : ['in', ['coalesce', ['get', 'camera_category'], 'alpr'], ['literal', active]];
+    try {
+      m.setFilter('cameras-dot', filterExpr);
+      m.setFilter('cameras-halo', filterExpr);
+    } catch {}
+  }, [visibleCategories]);
+
   return (
-    <div
-      ref={mapContainer}
-      style={{ width: '100%', height: '100%', borderRadius: 12, overflow: 'hidden' }}
-    />
+    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+      <div
+        ref={mapContainer}
+        style={{ width: '100%', height: '100%', borderRadius: 12, overflow: 'hidden' }}
+      />
+      <div
+        style={{
+          position: 'absolute',
+          bottom: 28,
+          right: 10,
+          display: 'flex',
+          gap: 6,
+          backgroundColor: 'rgba(13, 13, 30, 0.88)',
+          border: '1px solid #2a2a4a',
+          borderRadius: 10,
+          padding: '5px 8px',
+          zIndex: 5,
+          flexWrap: 'wrap',
+        }}
+      >
+        {(
+          [
+            ['alpr', 'ALPR', '#E74C3C'],
+            ['speed', 'Speed', '#f59e0b'],
+            ['red_light', 'Red-Light', '#a855f7'],
+          ] as [CameraCategory, string, string][]
+        ).map(([key, label, color]) => {
+          const on = visibleCategories[key];
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setVisibleCategories(prev => ({ ...prev, [key]: !prev[key] }))}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '3px 7px',
+                borderRadius: 999,
+                border: `1px solid ${on ? color : '#334155'}`,
+                background: on ? `${color}22` : 'transparent',
+                color: on ? '#f8fafc' : '#64748b',
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  backgroundColor: color,
+                  opacity: on ? 1 : 0.35,
+                }}
+              />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -900,6 +1115,7 @@ function camerasToGeoJSON(cams: (Camera | CameraLocation)[]) {
       geometry: { type: 'Point' as const, coordinates: [c.lon, c.lat] },
       properties: {
         id: (c as Camera).id ?? null,
+        camera_category: (c as Camera).camera_category ?? 'alpr',
         operator: c.operator ?? 'Unknown',
         confidence: (c as Camera).confidence ?? null,
       },

@@ -4,12 +4,29 @@ import {
   StyleSheet, Modal, ActivityIndicator,
 } from 'react-native';
 
+import { CameraCategory } from '../services/api';
+
+const CATEGORIES: { key: CameraCategory; label: string }[] = [
+  { key: 'alpr', label: '📸 ALPR' },
+  { key: 'speed', label: '⚡ Speed' },
+  { key: 'red_light', label: '🚦 Red-Light / RTOR' },
+];
+
 const OPERATORS = [
   'Flock Safety',
   'Motorola',
   'Rekor',
   'Genetec',
   'Other',
+  'Unknown',
+];
+
+const ENFORCEMENT_OPERATORS = [
+  'Verra Mobility',
+  'Conduent',
+  'Sensys Gatso',
+  'Jenoptik',
+  'City DOT',
   'Unknown',
 ];
 
@@ -33,6 +50,7 @@ interface Props {
     notes?: string,
     placementType?: string,
     facingDirection?: string,
+    cameraCategory?: CameraCategory,
   ) => Promise<void>;
   onClose: () => void;
 }
@@ -40,6 +58,7 @@ interface Props {
 type Status = 'idle' | 'loading' | 'success' | 'error';
 
 export function CameraReportModal({ visible, lat, lon, onSubmit, onClose }: Props) {
+  const [cameraCategory, setCameraCategory] = useState<CameraCategory>('alpr');
   const [operator, setOperator] = useState('');
   const [customOperator, setCustomOperator] = useState('');
   const [placementType, setPlacementType] = useState('');
@@ -51,6 +70,7 @@ export function CameraReportModal({ visible, lat, lon, onSubmit, onClose }: Prop
   const effectiveOperator = operator === 'Other' ? customOperator : operator;
 
   const reset = () => {
+    setCameraCategory('alpr');
     setOperator('');
     setCustomOperator('');
     setPlacementType('');
@@ -75,6 +95,7 @@ export function CameraReportModal({ visible, lat, lon, onSubmit, onClose }: Prop
         notes || undefined,
         placementType || undefined,
         facingDirection || undefined,
+        cameraCategory,
       );
       setStatus('success');
       setTimeout(() => {
@@ -120,10 +141,29 @@ export function CameraReportModal({ visible, lat, lon, onSubmit, onClose }: Prop
             </View>
           ) : (
             <>
+              {/* Camera Type */}
+              <Text style={styles.fieldLabel}>Camera type</Text>
+              <View style={[styles.chipRow, { marginBottom: 14 }]}>
+                {CATEGORIES.map(cat => (
+                  <TouchableOpacity
+                    key={cat.key}
+                    style={[styles.chip, cameraCategory === cat.key && styles.chipActive]}
+                    onPress={() => {
+                      setCameraCategory(cat.key);
+                      setOperator('');
+                    }}
+                  >
+                    <Text style={[styles.chipText, cameraCategory === cat.key && styles.chipTextActive]}>
+                      {cat.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
               {/* Operator chips */}
-              <Text style={styles.fieldLabel}>Camera operator</Text>
+              <Text style={styles.fieldLabel}>Camera operator / vendor</Text>
               <View style={styles.chipRow}>
-                {OPERATORS.map(op => (
+                {(cameraCategory === 'alpr' ? OPERATORS : ENFORCEMENT_OPERATORS).map(op => (
                   <TouchableOpacity
                     key={op}
                     style={[styles.chip, operator === op && styles.chipActive]}

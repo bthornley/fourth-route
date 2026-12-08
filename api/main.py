@@ -93,33 +93,75 @@ def health():
 # Pydantic models
 # ---------------------------------------------------------------------------
 
+VALID_CAMERA_CATEGORIES = {"alpr", "speed", "red_light"}
+
+_CAMERA_SELECT_COLS = """
+    id,
+    ST_Y(geom::geometry) AS lat,
+    ST_X(geom::geometry) AS lon,
+    source,
+    COALESCE(camera_category, 'alpr') AS camera_category,
+    operator,
+    direction,
+    confidence,
+    notes,
+    enforcement_rule,
+    fine_range,
+    retention_summary,
+    program_url,
+    status_label,
+    city,
+    state
+"""
+
+
 class Camera(BaseModel):
     id: int
     lat: float
     lon: float
     source: str
+    camera_category: str = "alpr"
     operator: str | None
     direction: int | None
     confidence: float
+    notes: str | None = None
+    enforcement_rule: str | None = None
+    fine_range: str | None = None
+    retention_summary: str | None = None
+    program_url: str | None = None
+    status_label: str | None = None
+    city: str | None = None
+    state: str | None = None
 
 class CameraOverviewCluster(BaseModel):
     lat: float
     lon: float
     count: int
+    alpr_count: int = 0
+    speed_count: int = 0
+    red_light_count: int = 0
 
 class CameraReport(BaseModel):
     lat: float = Field(..., ge=-90, le=90)
     lon: float = Field(..., ge=-180, le=180)
+    camera_category: str = Field(default="alpr", max_length=20)
     operator: str | None = None
     notes: str | None = None
     placement_type: str | None = Field(default=None, max_length=40)
     facing_direction: str | None = Field(default=None, max_length=16)
+
+    @field_validator("camera_category")
+    @classmethod
+    def check_category(cls, v: str) -> str:
+        val = (v or "alpr").strip().lower()
+        return val if val in VALID_CAMERA_CATEGORIES else "alpr"
 
 class BBoxQuery(BaseModel):
     min_lat: float = Field(..., ge=-90, le=90)
     min_lon: float = Field(..., ge=-180, le=180)
     max_lat: float = Field(..., ge=-90, le=90)
     max_lon: float = Field(..., ge=-180, le=180)
+    categories: list[str] | None = None
 
     @field_validator("max_lat")
     @classmethod
@@ -132,6 +174,7 @@ class NearbyQuery(BaseModel):
     lat: float = Field(..., ge=-90, le=90)
     lon: float = Field(..., ge=-180, le=180)
     radius_m: float = Field(default=500, ge=10, le=50_000)
+    categories: list[str] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -143,41 +186,41 @@ def root():
     return {"service": "alpr-nav-api", "version": "0.1.0", "status": "ok"}
 
 
+def _sanitize_categories(cats: list[str] | None) -> list[str] | None:
+    if not cats:
+        return None
+    cleaned = [c.strip().lower() for c in cats if c and c.strip().lower() in VALID_CAMERA_CATEGORIES]
+    return cleaned or None
+
+
 @app.get("/cameras", response_model=list[Camera], tags=["Cameras"])
 def list_cameras(
     limit: int = Query(default=500, le=5000),
-    source: str | None = Query(default=None, description="Filter by source: osm, user, foia"),
+    source: str | None = Query(default=None, description="Filter by source: osm, user, foia, osm_enforcement, city_open_data"),
+    category: str | None = Query(default=None, description="Filter by camera_category: alpr, speed, red_light"),
     db=Depends(get_db),
 ):
-    """List cameras with optional source filter. Paginated by limit."""
+    """List cameras with optional source and category filters. Paginated by limit."""
+    where_parts = []
+    params: list = []
+    if source:
+        where_parts.append("source = %s")
+        params.append(source)
+    if category and category in VALID_CAMERA_CATEGORIES:
+        where_parts.append("COALESCE(camera_category, 'alpr') = %s")
+        params.append(category)
+    where_sql = f"WHERE {' AND '.join(where_parts)}" if where_parts else ""
     with db.cursor() as cur:
-        if source:
-            cur.execute(
-                """
-                SELECT id,
-                       ST_Y(geom::geometry) AS lat,
-                       ST_X(geom::geometry) AS lon,
-                       source, operator, direction, confidence
-                FROM cameras
-                WHERE source = %s
-                ORDER BY id
-                LIMIT %s
-                """,
-                (source, limit),
-            )
-        else:
-            cur.execute(
-                """
-                SELECT id,
-                       ST_Y(geom::geometry) AS lat,
-                       ST_X(geom::geometry) AS lon,
-                       source, operator, direction, confidence
-                FROM cameras
-                ORDER BY id
-                LIMIT %s
-                """,
-                (limit,),
-            )
+        cur.execute(
+            f"""
+            SELECT {_CAMERA_SELECT_COLS}
+            FROM cameras
+            {where_sql}
+            ORDER BY id
+            LIMIT %s
+            """,
+            (*params, limit),
+        )
         return cur.fetchall()
 
 
@@ -198,7 +241,10 @@ def cameras_overview(db=Depends(get_db)):
             SELECT
                 ROUND(AVG(ST_Y(geom::geometry))::numeric, 4)::float AS lat,
                 ROUND(AVG(ST_X(geom::geometry))::numeric, 4)::float AS lon,
-                COUNT(*)::int AS count
+                COUNT(*)::int AS count,
+                COUNT(*) FILTER (WHERE COALESCE(camera_category, 'alpr') = 'alpr')::int AS alpr_count,
+                COUNT(*) FILTER (WHERE camera_category = 'speed')::int AS speed_count,
+                COUNT(*) FILTER (WHERE camera_category = 'red_light')::int AS red_light_count
             FROM cameras
             GROUP BY ST_SnapToGrid(geom::geometry, 0.25, 0.25)
             """
@@ -213,50 +259,38 @@ def cameras_overview(db=Depends(get_db)):
 def cameras_in_bbox(query: BBoxQuery, db=Depends(get_db)):
     """Return all cameras within a lat/lon bounding box.
     Caps at 8,000 for continental/macro views to maintain 60fps rendering.
-    Full unconstrained fidelity when zoomed into state or metro level.
+    Prioritizes speed & red-light/RTOR cameras first so citation pins remain visible alongside ALPR clusters.
     """
     span_lon = query.max_lon - query.min_lon
+    cats = _sanitize_categories(query.categories)
+    cat_sql = "AND COALESCE(camera_category, 'alpr') = ANY(%s)" if cats else ""
+    cat_param = [cats] if cats else []
+    limit_sql = "LIMIT 8000" if span_lon > 8.0 else ""
     with db.cursor() as cur:
-        if span_lon > 8.0:
-            cur.execute(
-                """
-                SELECT id,
-                       ST_Y(geom::geometry) AS lat,
-                       ST_X(geom::geometry) AS lon,
-                       source, operator, direction, confidence
-                FROM cameras
-                WHERE geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326)
-                ORDER BY confidence DESC
-                LIMIT 8000
-                """,
-                (query.min_lon, query.min_lat, query.max_lon, query.max_lat),
-            )
-        else:
-            cur.execute(
-                """
-                SELECT id,
-                       ST_Y(geom::geometry) AS lat,
-                       ST_X(geom::geometry) AS lon,
-                       source, operator, direction, confidence
-                FROM cameras
-                WHERE geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326)
-                ORDER BY confidence DESC
-                """,
-                (query.min_lon, query.min_lat, query.max_lon, query.max_lat),
-            )
+        cur.execute(
+            f"""
+            SELECT {_CAMERA_SELECT_COLS}
+            FROM cameras
+            WHERE geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326)
+              {cat_sql}
+            ORDER BY (COALESCE(camera_category, 'alpr') != 'alpr') DESC, confidence DESC
+            {limit_sql}
+            """,
+            (query.min_lon, query.min_lat, query.max_lon, query.max_lat, *cat_param),
+        )
         return cur.fetchall()
 
 
 @app.post("/cameras/nearby", response_model=list[Camera], tags=["Cameras"])
 def cameras_nearby(query: NearbyQuery, db=Depends(get_db)):
     """Return cameras within radius_m meters of a point, ordered by distance."""
+    cats = _sanitize_categories(query.categories)
+    cat_sql = "AND COALESCE(camera_category, 'alpr') = ANY(%s)" if cats else ""
+    cat_param = [cats] if cats else []
     with db.cursor() as cur:
         cur.execute(
-            """
-            SELECT id,
-                   ST_Y(geom::geometry) AS lat,
-                   ST_X(geom::geometry) AS lon,
-                   source, operator, direction, confidence,
+            f"""
+            SELECT {_CAMERA_SELECT_COLS},
                    ST_Distance(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography) AS distance_m
             FROM cameras
             WHERE ST_DWithin(
@@ -264,9 +298,10 @@ def cameras_nearby(query: NearbyQuery, db=Depends(get_db)):
                 ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
                 %s
             )
+              {cat_sql}
             ORDER BY distance_m ASC
             """,
-            (query.lon, query.lat, query.lon, query.lat, query.radius_m),
+            (query.lon, query.lat, query.lon, query.lat, query.radius_m, *cat_param),
         )
         return cur.fetchall()
 
@@ -292,11 +327,8 @@ def cameras_in_corridor(
 
     with db.cursor() as cur:
         cur.execute(
-            """
-            SELECT id,
-                   ST_Y(geom::geometry) AS lat,
-                   ST_X(geom::geometry) AS lon,
-                   source, operator, direction, confidence
+            f"""
+            SELECT {_CAMERA_SELECT_COLS}
             FROM cameras
             WHERE geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326)
             ORDER BY confidence DESC
@@ -310,11 +342,8 @@ def cameras_in_corridor(
 def get_camera(camera_id: int, db=Depends(get_db)):
     with db.cursor() as cur:
         cur.execute(
-            """
-            SELECT id,
-                   ST_Y(geom::geometry) AS lat,
-                   ST_X(geom::geometry) AS lon,
-                   source, operator, direction, confidence
+            f"""
+            SELECT {_CAMERA_SELECT_COLS}
             FROM cameras
             WHERE id = %s
             """,
@@ -475,10 +504,23 @@ def get_camera_agency(camera_id: int, db=Depends(get_db)):
     """
     Return operating agency and verified transparency portal metadata
     (retention, 30-day search volume, data sharing reach, prohibited uses),
-    plus verified enforcement actions, documented misuse incidents, federal awards & contracts.
-    Data attribution: Eyes on Flock (CC BY-SA 4.0).
+    OR automated speed/red-light enforcement metadata & municipal program dossier.
     """
     with db.cursor() as cur:
+        cur.execute(
+            """
+            SELECT COALESCE(camera_category, 'alpr') AS camera_category,
+                   notes, enforcement_rule, fine_range, retention_summary,
+                   program_url, status_label, city AS cam_city, state AS cam_state
+            FROM cameras
+            WHERE id = %s
+            """,
+            (camera_id,),
+        )
+        cam_meta = cur.fetchone()
+        if not cam_meta:
+            raise HTTPException(status_code=404, detail="Camera not found")
+
         cur.execute(
             """
             SELECT
@@ -517,7 +559,49 @@ def get_camera_agency(camera_id: int, db=Depends(get_db)):
         row = cur.fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Camera not found")
-        state_abbr = STATE_FIPS_TO_ABBR.get(str(row.get("statefp") or "").zfill(2)) if row.get("statefp") else None
+
+        cat = cam_meta.get("camera_category") or "alpr"
+        state_abbr = cam_meta.get("cam_state") or (
+            STATE_FIPS_TO_ABBR.get(str(row.get("statefp") or "").zfill(2)) if row.get("statefp") else None
+        )
+        city_name = cam_meta.get("cam_city") or row.get("place_name")
+
+        if cat != "alpr":
+            enf_program = None
+            try:
+                cur.execute(
+                    """
+                    SELECT program_key, city, state, agency_name, camera_type, vendor, status,
+                           live_date, camera_count, statute, trigger_threshold, fine_structure,
+                           contract_value_usd, annual_cost_usd, projected_gross_revenue_usd,
+                           fee_model, retention_rule, rtor_enforcement, rtor_notes,
+                           program_url, calibration_url, impact_report_url, summary
+                    FROM enforcement_programs
+                    WHERE (%s IS NOT NULL AND state = %s AND %s IS NOT NULL AND lower(city) = lower(%s))
+                    ORDER BY (camera_type = %s) DESC, id ASC
+                    LIMIT 1
+                    """,
+                    (state_abbr, state_abbr, city_name, city_name, cat),
+                )
+                enf_program = cur.fetchone()
+            except Exception as e:
+                log.warning(f"Enforcement program lookup skipped: {e}")
+
+            result = dict(row)
+            result["has_verified_portal"] = False
+            result["agency_slug"] = None
+            result["state"] = state_abbr
+            result["camera_category"] = cat
+            result["notes"] = cam_meta.get("notes")
+            result["enforcement_rule"] = cam_meta.get("enforcement_rule")
+            result["fine_range"] = cam_meta.get("fine_range")
+            result["retention_summary"] = cam_meta.get("retention_summary")
+            result["program_url"] = cam_meta.get("program_url")
+            result["status_label"] = cam_meta.get("status_label")
+            result["enforcement_program"] = enf_program
+            result["data_attribution"] = "Municipal Open Data & OSM Enforcement Tags"
+            return result
+
         actions, contract, incidents, federal_awards, foia_requests, court_cases = _fetch_civic_context(
             cur,
             row.get("agency_slug"),
@@ -526,6 +610,7 @@ def get_camera_agency(camera_id: int, db=Depends(get_db)):
             row.get("county_name"),
         )
     result = dict(row)
+    result["camera_category"] = "alpr"
     result["state"] = state_abbr
     result["actions"] = actions
     result["contract"] = contract
@@ -789,6 +874,91 @@ def get_civic_feed(
     }
 
 
+@app.get("/enforcement/feed", tags=["Agencies"])
+def get_enforcement_feed(
+    state: str | None = Query(default=None, max_length=2),
+    camera_type: str | None = Query(default=None, max_length=32),
+    db=Depends(get_db),
+):
+    """Returns automated speed & red-light/RTOR municipal programs, vendor economics & ticket hotspots."""
+    st_upper = state.upper() if state else None
+    prog_where = "WHERE 1=1"
+    prog_params: list = []
+    if st_upper:
+        prog_where += " AND state = %s"
+        prog_params.append(st_upper)
+    if camera_type and camera_type in ("speed", "red_light", "speed_and_red_light"):
+        prog_where += " AND camera_type = %s"
+        prog_params.append(camera_type)
+
+    hs_where = "WHERE 1=1"
+    hs_params: list = []
+    if st_upper:
+        hs_where += " AND state = %s"
+        hs_params.append(st_upper)
+    if camera_type and camera_type in ("speed", "red_light"):
+        hs_where += " AND camera_type = %s"
+        hs_params.append(camera_type)
+
+    with db.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT program_key, city, state, agency_name, camera_type, vendor, status,
+                   live_date, camera_count, statute, trigger_threshold, fine_structure,
+                   contract_value_usd, annual_cost_usd, projected_gross_revenue_usd,
+                   fee_model, retention_rule, rtor_enforcement, rtor_notes,
+                   program_url, calibration_url, impact_report_url, summary
+            FROM enforcement_programs
+            {prog_where}
+            ORDER BY
+              CASE WHEN live_date = '2026-12-07' THEN 0
+                   WHEN status = 'live' THEN 1
+                   WHEN status = 'rebooting' THEN 2
+                   ELSE 3 END,
+              camera_count DESC NULLS LAST
+            """,
+            prog_params,
+        )
+        programs = cur.fetchall()
+
+        cur.execute(
+            f"""
+            SELECT hotspot_key, city, state, camera_type, intersection, lat, lon,
+                   citations_count, period_label, rtor_share_note, source_label, source_url
+            FROM enforcement_hotspots
+            {hs_where}
+            ORDER BY citations_count DESC NULLS LAST, id ASC
+            LIMIT 25
+            """,
+            hs_params,
+        )
+        hotspots = cur.fetchall()
+
+        cur.execute(
+            """
+            SELECT
+                COUNT(*) FILTER (WHERE camera_category = 'speed')::int AS speed_count,
+                COUNT(*) FILTER (WHERE camera_category = 'red_light')::int AS red_light_count,
+                COUNT(*) FILTER (WHERE COALESCE(camera_category, 'alpr') = 'alpr')::int AS alpr_count
+            FROM cameras
+            """
+        )
+        cat_counts = cur.fetchone() or {}
+
+    return {
+        "summary": {
+            "programs_count": len(programs),
+            "live_programs_count": sum(1 for p in programs if p.get("status") == "live"),
+            "speed_cameras_mapped": cat_counts.get("speed_count", 0),
+            "red_light_cameras_mapped": cat_counts.get("red_light_count", 0),
+            "alpr_cameras_mapped": cat_counts.get("alpr_count", 0),
+            "hotspots_count": len(hotspots),
+        },
+        "programs": programs,
+        "hotspots": hotspots,
+    }
+
+
 def _notify_new_camera_report(
     report_id: int,
     lat: float,
@@ -888,13 +1058,14 @@ def report_camera(report: CameraReport, background_tasks: BackgroundTasks, db=De
     with db.cursor() as cur:
         cur.execute(
             """
-            INSERT INTO camera_reports (lat, lon, operator, notes, placement_type, facing_direction)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            INSERT INTO camera_reports (lat, lon, camera_category, operator, notes, placement_type, facing_direction)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             RETURNING id
             """,
             (
                 report.lat,
                 report.lon,
+                report.camera_category,
                 report.operator,
                 report.notes,
                 report.placement_type,
@@ -910,7 +1081,7 @@ def report_camera(report: CameraReport, background_tasks: BackgroundTasks, db=De
         new_id,
         report.lat,
         report.lon,
-        report.operator,
+        f"[{report.camera_category.upper()}] {report.operator or 'Unknown'}",
         report.notes,
         report.placement_type,
         report.facing_direction,
@@ -963,13 +1134,14 @@ def approve_report(report_id: int, _auth: bool = Depends(verify_admin_token), db
         # Insert into cameras table
         cur.execute(
             """
-            INSERT INTO cameras (geom, source, operator, direction, notes, placement_type, facing_direction, confidence, verified_at)
-            VALUES (ST_SetSRID(ST_Point(%s, %s), 4326)::geography, 'user', %s, %s, %s, %s, %s, 1.0, now())
+            INSERT INTO cameras (geom, source, camera_category, operator, direction, notes, placement_type, facing_direction, confidence, verified_at)
+            VALUES (ST_SetSRID(ST_Point(%s, %s), 4326)::geography, 'user', %s, %s, %s, %s, %s, %s, 1.0, now())
             RETURNING id
             """,
             (
                 rep["lon"],
                 rep["lat"],
+                rep.get("camera_category") or "alpr",
                 rep.get("operator") or "User Reported",
                 dir_deg,
                 rep.get("notes"),
@@ -1017,9 +1189,15 @@ def sync_status(db=Depends(get_db)):
         )
         by_source = cur.fetchall()
 
+        cur.execute(
+            "SELECT COALESCE(camera_category, 'alpr') AS category, COUNT(*) AS count FROM cameras GROUP BY 1 ORDER BY 1"
+        )
+        by_category = cur.fetchall()
+
     return {
         "total_cameras": total,
         "by_source": by_source,
+        "by_category": by_category,
         "recent_syncs": logs,
     }
 
@@ -1053,6 +1231,10 @@ class RouteRequest(BaseModel):
         default=0.0, ge=0.0, le=1.0,
         description="0=avoid freeways (recommended for camera avoidance — cameras are on surface streets), 0.5=neutral, 1=prefer freeways"
     )
+    avoid_categories: list[str] = Field(
+        default_factory=lambda: ["alpr"],
+        description="Camera categories to actively avoid: alpr, speed, red_light"
+    )
 
 
 @app.post("/route", tags=["Routing"])
@@ -1060,23 +1242,23 @@ def route(req: RouteRequest, db=Depends(get_db)):
     """
     Get a camera-avoiding route between two points.
 
-    Iteratively excludes the cameras each candidate route passes and
-    re-routes, returning the route with the fewest cameras found.
-
-    Returns the Valhalla route plus verified camera counts for that route.
+    Iteratively excludes cameras matching req.avoid_categories each candidate route passes
+    and re-routes, returning the route with the fewest avoided cameras.
+    All categories along the corridor are still returned for Dash Copilot alerts.
     """
     origin = (req.origin_lat, req.origin_lon)
     dest = (req.dest_lat, req.dest_lon)
     radius = _effective_radius(req.exclusion_radius_m)
+    avoid_cats = _sanitize_categories(req.avoid_categories) or ["alpr"]
 
-    # Cameras in the rough corridor (for map display only)
+    # Cameras in the rough corridor (for map display & Dash Copilot alerts)
     cameras = _fetch_corridor_cameras(db, origin, dest, req.corridor_buffer_deg)
 
     try:
         result = find_privacy_route(
             origin=origin,
             destination=dest,
-            cameras_near_route=lambda r: _cameras_near_route(db, r, radius, origin, dest),
+            cameras_near_route=lambda r: _cameras_near_route(db, r, radius, origin, dest, avoid_cats),
             exclusion_radius_m=radius,
             costing=req.costing,
             use_highways=req.use_highways,
@@ -1096,6 +1278,7 @@ def route(req: RouteRequest, db=Depends(get_db)):
         )
 
     summary = result["route"].get("trip", {}).get("summary", {})
+    all_on_best = _cameras_near_route(db, result["route"], radius, origin, dest, None)
 
     return {
         "status": "avoided" if camera_free else "fallback",
@@ -1108,12 +1291,26 @@ def route(req: RouteRequest, db=Depends(get_db)):
             f"({len(on_route)})."
         ),
         "detection_radius_m": radius,
+        "avoid_categories": avoid_cats,
+        "enforcement_alerts": {
+            "speed_on_route": sum(1 for c in all_on_best if c.get("camera_category") == "speed"),
+            "red_light_on_route": sum(1 for c in all_on_best if c.get("camera_category") == "red_light"),
+        },
         "search": {"iterations": result["iterations"], "stop_reason": result["stop_reason"]},
         "distance_miles": summary.get("length"),
         "duration_seconds": summary.get("time"),
         "route": result["route"],
         "camera_locations": [
-            {"lat": c["lat"], "lon": c["lon"], "operator": c.get("operator")}
+            {
+                "id": c.get("id"),
+                "lat": c["lat"],
+                "lon": c["lon"],
+                "operator": c.get("operator"),
+                "camera_category": c.get("camera_category") or "alpr",
+                "enforcement_rule": c.get("enforcement_rule"),
+                "fine_range": c.get("fine_range"),
+                "status_label": c.get("status_label"),
+            }
             for c in cameras
         ],
     }
@@ -1123,30 +1320,28 @@ def route(req: RouteRequest, db=Depends(get_db)):
 def route_compare(req: RouteRequest, db=Depends(get_db)):
     """
     Compare a camera-avoiding route vs. a standard fastest route side by side.
-    Useful for showing the user the privacy/time tradeoff.
-
-    Camera counts are verified against each route's geometry. For backward
-    compatibility with older clients (which display
-    `cameras_in_corridor - cameras_avoided` as "unavoidable"),
-    `cameras_in_corridor` is the number of cameras on the fastest route and
-    `cameras_avoided` is how many fewer the privacy route passes. The raw
-    bounding-box count is returned as `cameras_in_area`.
+    Avoids cameras matching req.avoid_categories (default: ['alpr']), while surfacing
+    all speed & red-light/RTOR cameras along the corridor for Dash Copilot warnings.
     """
     origin = (req.origin_lat, req.origin_lon)
     dest = (req.dest_lat, req.dest_lon)
     radius = _effective_radius(req.exclusion_radius_m)
+    avoid_cats = _sanitize_categories(req.avoid_categories) or ["alpr"]
 
     cameras = _fetch_corridor_cameras(db, origin, dest, req.corridor_buffer_deg)
-    near = lambda r: _cameras_near_route(db, r, radius, origin, dest)
+    near_avoid = lambda r: _cameras_near_route(db, r, radius, origin, dest, avoid_cats)
 
     try:
         standard_route = get_standard_route(origin, dest, req.costing)
-        std_cams = near(standard_route)
+        std_cams = near_avoid(standard_route)
+        std_all_cams = _cameras_near_route(db, standard_route, radius, origin, dest, None)
         std_summary = standard_route.get("trip", {}).get("summary", {})
         standard_result = {
             "distance_miles": std_summary.get("length"),
             "duration_seconds": std_summary.get("time"),
             "cameras_on_route": len(std_cams),
+            "speed_on_route": sum(1 for c in std_all_cams if c.get("camera_category") == "speed"),
+            "red_light_on_route": sum(1 for c in std_all_cams if c.get("camera_category") == "red_light"),
             "route": standard_route,
         }
     except Exception as e:
@@ -1156,13 +1351,14 @@ def route_compare(req: RouteRequest, db=Depends(get_db)):
         privacy = find_privacy_route(
             origin=origin,
             destination=dest,
-            cameras_near_route=near,
+            cameras_near_route=near_avoid,
             exclusion_radius_m=radius,
             costing=req.costing,
             use_highways=req.use_highways,
             seed_routes=[(standard_route, std_cams)],
         )
         prv_cams = privacy["cameras_on_route"]
+        prv_all_cams = _cameras_near_route(db, privacy["route"], radius, origin, dest, None)
         prv_summary = privacy["route"].get("trip", {}).get("summary", {})
         avoiding_result = {
             "distance_miles": prv_summary.get("length"),
@@ -1170,6 +1366,8 @@ def route_compare(req: RouteRequest, db=Depends(get_db)):
             "cameras_avoided": max(0, len(std_cams) - len(prv_cams)),
             "cameras_unavoidable": len(prv_cams),
             "cameras_on_route": len(prv_cams),
+            "speed_on_route": sum(1 for c in prv_all_cams if c.get("camera_category") == "speed"),
+            "red_light_on_route": sum(1 for c in prv_all_cams if c.get("camera_category") == "red_light"),
             "search": {"iterations": privacy["iterations"], "stop_reason": privacy["stop_reason"]},
             "route": privacy["route"],
         }
@@ -1196,11 +1394,21 @@ def route_compare(req: RouteRequest, db=Depends(get_db)):
         "cameras_in_corridor": len(std_cams),
         "cameras_in_area": len(cameras),
         "detection_radius_m": radius,
+        "avoid_categories": avoid_cats,
         "privacy_route": avoiding_result,
         "standard_route": standard_result,
         "overhead": overhead,
         "camera_locations": [
-            {"lat": c["lat"], "lon": c["lon"], "operator": c.get("operator")}
+            {
+                "id": c.get("id"),
+                "lat": c["lat"],
+                "lon": c["lon"],
+                "operator": c.get("operator"),
+                "camera_category": c.get("camera_category") or "alpr",
+                "enforcement_rule": c.get("enforcement_rule"),
+                "fine_range": c.get("fine_range"),
+                "status_label": c.get("status_label"),
+            }
             for c in cameras
         ],
     }
@@ -1228,11 +1436,8 @@ def _fetch_corridor_cameras(conn, origin, dest, buffer_deg: float) -> list[dict]
 
     with conn.cursor() as cur:
         cur.execute(
-            """
-            SELECT id,
-                   ST_Y(geom::geometry) AS lat,
-                   ST_X(geom::geometry) AS lon,
-                   source, operator, direction, confidence
+            f"""
+            SELECT {_CAMERA_SELECT_COLS}
             FROM cameras
             WHERE geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326)
             ORDER BY confidence DESC
@@ -1275,11 +1480,17 @@ def _effective_radius(requested_m: float) -> float:
     return min(requested_m, MAX_DETECTION_RADIUS_M)
 
 
-def _cameras_near_route(conn, route: dict, radius_m: float,
-                        origin: tuple[float, float], dest: tuple[float, float]) -> list[dict]:
+def _cameras_near_route(
+    conn,
+    route: dict,
+    radius_m: float,
+    origin: tuple[float, float],
+    dest: tuple[float, float],
+    categories: list[str] | None = None,
+) -> list[dict]:
     """
-    Return every camera within radius_m of the route geometry, with its distance
-    to the nearer trip endpoint (used to avoid excluding cameras at the endpoints).
+    Return every camera within radius_m of the route geometry (optionally filtered by category),
+    with its distance to the nearer trip endpoint (used to avoid excluding cameras at endpoints).
     """
     all_coords: list[tuple[float, float]] = []
     for leg in route.get("trip", {}).get("legs", []):
@@ -1297,13 +1508,16 @@ def _cameras_near_route(conn, route: dict, radius_m: float,
         coords.append(all_coords[-1])
 
     wkt = "LINESTRING(" + ", ".join(f"{lon} {lat}" for lat, lon in coords) + ")"
+    cat_sql = "AND COALESCE(camera_category, 'alpr') = ANY(%s)" if categories else ""
+    cat_params = [categories] if categories else []
 
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             SELECT id,
                    ST_Y(geom::geometry) AS lat,
                    ST_X(geom::geometry) AS lon,
+                   COALESCE(camera_category, 'alpr') AS camera_category,
                    operator,
                    LEAST(
                        ST_Distance(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography),
@@ -1311,8 +1525,9 @@ def _cameras_near_route(conn, route: dict, radius_m: float,
                    ) AS endpoint_dist_m
             FROM cameras
             WHERE ST_DWithin(geom, ST_GeomFromText(%s, 4326)::geography, %s)
+              {cat_sql}
             """,
-            (origin[1], origin[0], dest[1], dest[0], wkt, radius_m),
+            (origin[1], origin[0], dest[1], dest[0], wkt, radius_m, *cat_params),
         )
         return [dict(r) for r in cur.fetchall()]
 
