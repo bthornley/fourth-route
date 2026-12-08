@@ -39,7 +39,7 @@ export const STATE_CONFIG: Record<StateKey, {
   center: { lng: number; lat: number; zoom: number };
   flag: string;
 }> = {
-  all: { label: 'All', name: 'United States', flag: '🌎', bbox: '-125.0,24.0,-66.5,50.0', center: { lng: -98.5, lat: 39.5, zoom: 4.2 } },
+  all: { label: 'All', name: 'United States', flag: '🌎', bbox: '-170.0,17.5,-64.0,71.5', center: { lng: -104.0, lat: 40.0, zoom: 2.2 } },
   al: { label: 'AL', name: 'Alabama', flag: '🌲', bbox: '-88.47,30.22,-84.89,35.01', center: { lng: -86.90, lat: 32.31, zoom: 7.0 } },
   ak: { label: 'AK', name: 'Alaska', flag: '❄️', bbox: '-179.15,51.21,-129.98,71.39', center: { lng: -152.40, lat: 64.20, zoom: 4.5 } },
   az: { label: 'AZ', name: 'Arizona', flag: '🌵', bbox: '-114.81,31.33,-109.04,37.00', center: { lng: -112.07, lat: 33.45, zoom: 8.0 } },
@@ -392,7 +392,7 @@ export function SearchPanel({
   onRoute, onClear, loading, onAbout, onStateChange, hasRoute,
   collapsed: controlledCollapsed, onToggleCollapsed,
 }: Props) {
-  const [selectedState, setSelectedState] = useState<StateKey>('ca');
+  const [selectedState, setSelectedState] = useState<StateKey>('all');
   const [showStateDropdown, setShowStateDropdown] = useState(false);
   const [stateSearchQuery, setStateSearchQuery] = useState('');
   const [originQ, setOriginQ] = useState('');
@@ -596,8 +596,11 @@ export function SearchPanel({
             onPress={() => setShowStateDropdown(prev => !prev)}
             activeOpacity={0.7}
           >
-            <Text style={[styles.stateChipText, (showStateDropdown || selectedState !== 'all') && styles.stateChipTextActive]}>
-              {STATE_CONFIG[selectedState]?.flag} {selectedState === 'all' ? 'All States' : STATE_CONFIG[selectedState]?.label} {showStateDropdown ? '▴' : '▾'}
+            <Text style={[styles.stateChipText, selectedState === 'all' && { color: '#cbd5e1' }, (showStateDropdown || selectedState !== 'all') && styles.stateChipTextActive]}>
+              {selectedState === 'all'
+                ? 'State'
+                : `${STATE_CONFIG[selectedState]?.flag} ${STATE_CONFIG[selectedState]?.label}`}{' '}
+              {showStateDropdown ? '▴' : '▾'}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity

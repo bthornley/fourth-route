@@ -18,14 +18,29 @@ interface Props {
   standardLine: [number, number][];
   cameras: (Camera | CameraLocation)[];
   onMapLongPress?: (lat: number, lon: number) => void;
-  flyTo?: { lng: number; lat: number; zoom: number };
+  flyTo?: { lng: number; lat: number; zoom: number; fitAll?: boolean };
   userLocation?: { lat: number; lon: number } | null;
   visibleCategories?: Record<CameraCategory, boolean>;
 }
 
-const DEFAULT_CENTER: [number, number] = [-97.0, 38.5];
-const DEFAULT_ZOOM = 3.8;
+const DEFAULT_CENTER: [number, number] = [-104.0, 40.0];
+const DEFAULT_ZOOM = 2.2;
 const DETAIL_ZOOM_THRESHOLD = 7.5;
+
+function fitCountryOverview(m: maplibregl.Map, el: HTMLElement, duration = 0) {
+  const w = el.clientWidth || 390;
+  const h = el.clientHeight || 800;
+  const isCompact = w < 640;
+  m.fitBounds(
+    isCompact ? [[-162, 18], [-64, 64]] : [[-162, 18], [-64, 65]],
+    {
+      padding: isCompact
+        ? { top: Math.min(265, Math.round(h * 0.31)), bottom: Math.min(185, Math.round(h * 0.22)), left: 10, right: 10 }
+        : { top: Math.min(210, Math.round(h * 0.26)), bottom: Math.min(115, Math.round(h * 0.14)), left: 32, right: 32 },
+      duration,
+    },
+  );
+}
 
 // Lighter map style — easier to read, cameras pop more
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/positron';
@@ -52,6 +67,10 @@ export function MapView({
   // ── Fly to state when selected ─────────────────────────────────────────────
   useEffect(() => {
     if (!flyTo || !map.current) return;
+    if (flyTo.fitAll && mapContainer.current) {
+      fitCountryOverview(map.current, mapContainer.current, 1200);
+      return;
+    }
     map.current.flyTo({ center: [flyTo.lng, flyTo.lat], zoom: flyTo.zoom, duration: 1200 });
   }, [flyTo]);
 
@@ -66,6 +85,7 @@ export function MapView({
       zoom: DEFAULT_ZOOM,
       clickTolerance: 6,
     });
+    fitCountryOverview(m, mapContainer.current, 0);
     map.current = m;
     (window as any)._map = m;
     m.addControl(new maplibregl.NavigationControl(), 'top-right');

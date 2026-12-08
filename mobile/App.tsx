@@ -73,7 +73,7 @@ export default function App() {
   } = useRoute();
 
   const [reportModal, setReportModal] = useState<{ lat: number; lon: number } | null>(null);
-  const [flyTo, setFlyTo] = useState<{ lng: number; lat: number; zoom: number } | undefined>(undefined);
+  const [flyTo, setFlyTo] = useState<{ lng: number; lat: number; zoom: number; fitAll?: boolean } | undefined>(undefined);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
   const [visibleCategories, setVisibleCategories] = useState<Record<CameraCategory, boolean>>({
@@ -87,7 +87,7 @@ export default function App() {
   }, []);
 
   const handleStateChange = useCallback((s: StateKey) => {
-    setFlyTo({ ...STATE_CONFIG[s].center });
+    setFlyTo({ ...STATE_CONFIG[s].center, fitAll: s === 'all' });
   }, []);
 
   const handleMapLongPress = useCallback((lat: number, lon: number) => {
