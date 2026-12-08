@@ -48,8 +48,8 @@ if DATABASE_URL.startswith("postgres://"):
 
 HEADERS = {"User-Agent": "fourth-route-etl/1.0 (https://fourthroute.org)"}
 OVERPASS_URLS = [
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
 ]
 
 DIR_MAP = {
@@ -81,13 +81,24 @@ LONG_BEACH_CORRIDORS = [
     ("lb-18", "Long Beach Blvd & 70th St", "Long Beach Boulevard (Artesia Blvd – 70th St)", 35, "CD 9 · School Zone · 41 racing events"),
 ]
 
-# US macro regions for fast, timeout-safe Overpass enforcement queries
+# Regional & per-state slices sized to avoid Overpass gateway timeouts
 US_BBOXES = [
-    ("west", "31.0,-125.0,49.5,-109.0"),
-    ("mountain_tx", "25.8,-109.0,49.0,-93.5"),
-    ("midwest", "36.0,-93.5,49.4,-80.5"),
+    ("washington", "45.5,-124.8,49.0,-116.9"),
+    ("oregon", "42.0,-124.6,46.3,-116.4"),
+    ("idaho_south", "42.0,-117.2,45.5,-111.0"),
+    ("idaho_north", "45.5,-117.1,49.0,-114.0"),
+    ("montana", "44.3,-116.1,49.0,-104.0"),
+    ("wyoming", "41.0,-111.1,45.0,-104.0"),
+    ("ca_nv_az", "31.3,-124.6,42.0,-109.0"),
+    ("mountain_co_ut_nm", "31.3,-114.1,42.0,-102.0"),
+    ("plains_tx_ok", "25.8,-106.7,49.0,-93.5"),
+    ("midwest_west", "36.0,-93.5,49.4,-86.5"),
+    ("midwest_east", "36.0,-86.5,49.4,-80.5"),
     ("southeast", "24.4,-93.5,36.5,-75.0"),
-    ("mid_atlantic_ne", "36.5,-80.6,47.6,-66.8"),
+    ("mid_atlantic", "36.5,-80.6,42.2,-73.8"),
+    ("ny_nj_pa", "39.7,-80.6,45.1,-73.5"),
+    ("ma_ct_ri", "40.9,-73.8,42.9,-69.9"),
+    ("vt_nh_me", "42.7,-73.5,47.5,-66.8"),
 ]
 
 
@@ -404,12 +415,61 @@ def fetch_chicago() -> tuple[list[dict], list[dict]]:
             log.warning(f"Chicago red-light feed attempt {attempt} failed: {e}")
             time.sleep(2 * attempt)
 
-    # Sample top single-day / recent violation hotspots quickly (limit 1000 recent sorted desc to avoid slow full-table Socrata group-by timeouts)
+    hotspots.extend(fetch_chicago_hotspots())
+    log.info(f"  Chicago: {len(records)} cameras, {len(hotspots)} hotspots")
+    return records, hotspots
+
+
+def fetch_chicago_hotspots() -> list[dict]:
+    """Fetch peak single-day Chicago Speed (hhkd-xvj4) & Red-Light/RTOR (spqx-js37) hotspots."""
+    hotspots: list[dict] = []
+
+    # Top single-day Chicago Speed Camera hotspots (hhkd-xvj4, 2026+)
     try:
         r = requests.get(
-            "https://data.cityofchicago.org/resource/spqx-js37.json?$order=violations%20DESC&$limit=150",
+            "https://data.cityofchicago.org/resource/hhkd-xvj4.json?$where=violation_date%20>=%20%272026-01-01T00:00:00%27&$order=violations%20DESC&$limit=200",
             headers=HEADERS,
-            timeout=15,
+            timeout=30,
+        )
+        if r.ok:
+            seen_spd = {}
+            for row in r.json():
+                addr = (row.get("address") or "").strip()
+                if not addr:
+                    continue
+                v = int(float(row.get("violations") or 0))
+                if addr not in seen_spd or v > seen_spd[addr]["v"]:
+                    seen_spd[addr] = {
+                        "v": v,
+                        "lat": float(row["latitude"]) if row.get("latitude") else None,
+                        "lon": float(row["longitude"]) if row.get("longitude") else None,
+                        "dt": (row.get("violation_date") or "")[:10],
+                    }
+            for addr, info in sorted(seen_spd.items(), key=lambda x: x[1]["v"], reverse=True)[:5]:
+                slug = "".join(c if c.isalnum() else "-" for c in addr.lower()).strip("-")
+                hotspots.append({
+                    "hotspot_key": f"chi-spd-peak-{slug}",
+                    "city": "Chicago",
+                    "state": "IL",
+                    "camera_type": "speed",
+                    "intersection": addr,
+                    "lat": info["lat"],
+                    "lon": info["lon"],
+                    "citations_count": info["v"],
+                    "period_label": f"Peak single-day volume ({info['dt']})" if info["dt"] else "Peak recorded day",
+                    "rtor_share_note": "Children's Safety Zone automated speed enforcement (6+ mph over limit)",
+                    "source_label": "Chicago Data Portal (Speed Camera Violations)",
+                    "source_url": "https://data.cityofchicago.org/d/hhkd-xvj4",
+                })
+    except Exception as e:
+        log.warning(f"Chicago speed hotspots query skipped: {e}")
+
+    # Top recent Chicago Red-Light / RTOR hotspots (spqx-js37 via indexed violation_date DESC)
+    try:
+        r = requests.get(
+            "https://data.cityofchicago.org/resource/spqx-js37.json?$order=violation_date%20DESC&$limit=250",
+            headers=HEADERS,
+            timeout=30,
         )
         if r.ok:
             seen = {}
@@ -425,7 +485,7 @@ def fetch_chicago() -> tuple[list[dict], list[dict]]:
                         "lon": float(row["longitude"]) if row.get("longitude") else None,
                         "dt": (row.get("violation_date") or "")[:10],
                     }
-            for inter, info in sorted(seen.items(), key=lambda x: x[1]["v"], reverse=True)[:8]:
+            for inter, info in sorted(seen.items(), key=lambda x: x[1]["v"], reverse=True)[:5]:
                 hotspots.append({
                     "hotspot_key": f"chi-rlc-peak-{inter.lower().replace(' ', '-')}",
                     "city": "Chicago",
@@ -435,16 +495,22 @@ def fetch_chicago() -> tuple[list[dict], list[dict]]:
                     "lat": info["lat"],
                     "lon": info["lon"],
                     "citations_count": info["v"],
-                    "period_label": f"Peak single-day volume ({info['dt']})" if info["dt"] else "Peak recorded day",
+                    "period_label": f"Peak recent single-day volume ({info['dt']})" if info["dt"] else "Peak recorded day",
                     "rtor_share_note": "Includes rolling right-turn-on-red infractions captured without full stop",
                     "source_label": "Chicago Data Portal (Red Light Violations)",
                     "source_url": "https://data.cityofchicago.org/d/spqx-js37",
                 })
+        else:
+            log.warning(f"Chicago red-light hotspots HTTP {r.status_code}")
     except Exception as e:
-        log.warning(f"Chicago hotspots query skipped: {e}")
+        log.warning(f"Chicago red-light hotspots query skipped: {e}")
 
-    log.info(f"  Chicago: {len(records)} cameras, {len(hotspots)} hotspots")
-    return records, hotspots
+    log.info(f"  Chicago hotspots collected: {len(hotspots)}")
+    return hotspots
+
+
+# Update inside fetch_chicago caller below -> replace inline block
+
 
 
 def fetch_dc_baltimore_md_portland() -> tuple[list[dict], list[dict]]:
@@ -619,21 +685,26 @@ def fetch_dc_baltimore_md_portland() -> tuple[list[dict], list[dict]]:
 
 
 def fetch_osm_enforcement() -> list[dict]:
-    """Fetch nationwide US speed_camera nodes cleanly from Overpass."""
+    """Fetch nationwide US speed_camera nodes cleanly across rotating Overpass mirrors."""
     by_key: dict[str, dict] = {}
     for region_name, bbox in US_BBOXES:
         query = f"""
 [out:json][timeout:35];
 node["highway"="speed_camera"]({bbox});
-out body;
+out qt;
 """
-        for attempt in range(1, 3):
-            ep = OVERPASS_URLS[0]  # overpass-api.de
+        for attempt, ep in enumerate(OVERPASS_URLS, start=1):
             try:
-                log.info(f"Fetching OSM speed_camera [{region_name}] via {ep}...")
-                r = requests.post(ep, data={"data": query}, headers=HEADERS, timeout=40)
+                log.info(f"Fetching OSM speed_camera [{region_name}] (try {attempt}) via {ep}...")
+                r = requests.post(ep, data={"data": query}, headers=HEADERS, timeout=45)
                 r.raise_for_status()
-                elems = r.json().get("elements", [])
+                if not r.text.lstrip().startswith("{"):
+                    raise RuntimeError(f"Non-JSON response from Overpass: {r.text[:100]!r}")
+                data = r.json()
+                elems = data.get("elements", [])
+                if data.get("remark") and not elems:
+                    raise RuntimeError(f"Overpass remark: {data['remark'][:120]}")
+                log.info(f"  OSM [{region_name}] -> {len(elems)} nodes")
                 for e in elems:
                     tags = e.get("tags") or {}
                     lat = e.get("lat")
@@ -664,9 +735,9 @@ out body;
                     )
                 break
             except Exception as exc:
-                log.warning(f"  OSM [{region_name}] attempt {attempt} failed: {exc}")
+                log.warning(f"  OSM [{region_name}] via {ep} failed: {exc}")
                 time.sleep(3)
-        time.sleep(1.5)
+        time.sleep(2.5)
 
     log.info(f"  Nationwide OSM enforcement nodes collected: {len(by_key)}")
     return list(by_key.values())
@@ -814,33 +885,39 @@ def upsert_hotspots(conn, hotspots: list[dict]) -> int:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-osm", action="store_true", help="Skip nationwide Overpass query")
+    parser.add_argument("--failed-only", action="store_true", help="Only backfill Chicago hotspots + nationwide OSM Overpass")
     args = parser.parse_args()
 
     started_at = datetime.now(timezone.utc)
     all_cams: list[dict] = []
     all_hotspots: list[dict] = []
 
-    for label, fn in [
-        ("Long Beach AB 645", fetch_long_beach),
-        ("SFMTA AB 645", fetch_sfmta),
-        ("LADOT AB 645", fetch_ladot),
-        ("OakDOT AB 645", fetch_oakdot),
-    ]:
-        try:
-            all_cams.extend(fn())
-        except Exception as e:
-            log.warning(f"{label} failed: {e}")
+    if args.failed_only:
+        all_hotspots.extend(fetch_chicago_hotspots())
+        if not args.skip_osm:
+            all_cams.extend(fetch_osm_enforcement())
+    else:
+        for label, fn in [
+            ("Long Beach AB 645", fetch_long_beach),
+            ("SFMTA AB 645", fetch_sfmta),
+            ("LADOT AB 645", fetch_ladot),
+            ("OakDOT AB 645", fetch_oakdot),
+        ]:
+            try:
+                all_cams.extend(fn())
+            except Exception as e:
+                log.warning(f"{label} failed: {e}")
 
-    chi_cams, chi_hs = fetch_chicago()
-    all_cams.extend(chi_cams)
-    all_hotspots.extend(chi_hs)
+        chi_cams, chi_hs = fetch_chicago()
+        all_cams.extend(chi_cams)
+        all_hotspots.extend(chi_hs)
 
-    east_cams, east_hs = fetch_dc_baltimore_md_portland()
-    all_cams.extend(east_cams)
-    all_hotspots.extend(east_hs)
+        east_cams, east_hs = fetch_dc_baltimore_md_portland()
+        all_cams.extend(east_cams)
+        all_hotspots.extend(east_hs)
 
-    if not args.skip_osm:
-        all_cams.extend(fetch_osm_enforcement())
+        if not args.skip_osm:
+            all_cams.extend(fetch_osm_enforcement())
 
     conn = psycopg2.connect(DATABASE_URL)
     inserted, updated = upsert_enforcement_cameras(conn, all_cams)
