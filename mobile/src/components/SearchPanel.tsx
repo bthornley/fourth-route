@@ -744,25 +744,6 @@ export function SearchPanel({
         bbox={bbox}
       />
 
-      {/* 1-Tap Use My Current Location Pill */}
-      {!origin && !hasRoute && (
-        <TouchableOpacity
-          style={styles.currentLocPill}
-          onPress={handleUseCurrentLocation}
-          disabled={locLoading}
-          activeOpacity={0.7}
-        >
-          {locLoading ? (
-            <ActivityIndicator size="small" color="#4A90D9" />
-          ) : (
-            <>
-              <Text style={styles.currentLocPillIcon}>📍</Text>
-              <Text style={styles.currentLocPillText}>Use My Current Location as Start</Text>
-            </>
-          )}
-        </TouchableOpacity>
-      )}
-
       {locError && (
         <View style={styles.locErrorBox}>
           <Text style={styles.locErrorText}>⚠️ {locError}</Text>
@@ -1117,28 +1098,6 @@ const styles = StyleSheet.create({
     color: '#70A5F9',
     fontSize: 11,
     fontWeight: '700',
-  },
-  currentLocPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#1b2a4a',
-    borderRadius: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    marginTop: 6,
-    borderWidth: 1,
-    borderColor: '#2f4b7c',
-    gap: 6,
-  },
-  currentLocPillIcon: {
-    fontSize: 13,
-  },
-  currentLocPillText: {
-    color: '#70A5F9',
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.2,
   },
   locErrorBox: {
     marginTop: 6,
