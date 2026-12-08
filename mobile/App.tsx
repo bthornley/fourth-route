@@ -3,6 +3,7 @@ import {
   View, Text, StyleSheet, SafeAreaView, Alert, Platform, ScrollView, TouchableOpacity, Linking,
 } from 'react-native';
 import { MapView } from './src/components/MapView.web';
+import { CameraCategory } from './src/services/api';
 import { SearchPanel, StateKey, STATE_CONFIG } from './src/components/SearchPanel';
 import { RouteInfoSheet } from './src/components/RouteInfoSheet';
 import { useRoute } from './src/hooks/useRoute';
@@ -75,6 +76,15 @@ export default function App() {
   const [flyTo, setFlyTo] = useState<{ lng: number; lat: number; zoom: number } | undefined>(undefined);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
+  const [visibleCategories, setVisibleCategories] = useState<Record<CameraCategory, boolean>>({
+    alpr: true,
+    speed: true,
+    red_light: true,
+  });
+
+  const toggleCategory = useCallback((cat: CameraCategory) => {
+    setVisibleCategories(prev => ({ ...prev, [cat]: !prev[cat] }));
+  }, []);
 
   const handleStateChange = useCallback((s: StateKey) => {
     setFlyTo({ ...STATE_CONFIG[s].center });
@@ -136,12 +146,8 @@ export default function App() {
             onMapLongPress={handleMapLongPress}
             flyTo={flyTo}
             userLocation={userLocation}
+            visibleCategories={visibleCategories}
           />
-          {syncStatus && (
-            <View style={styles.syncBadge} pointerEvents="none">
-              <Text style={styles.syncBadgeText}>{syncStatus}</Text>
-            </View>
-          )}
         </View>
 
         {/* Overlaid UI panels */}
@@ -185,43 +191,75 @@ export default function App() {
             />
           )}
 
-          {/* Hint when idle and search panel expanded */}
-          {!result && !loading && !error && !panelCollapsed && (
-            <View style={styles.hint}>
-              <Text style={styles.hintText}>
-                Pick an origin + destination above, then tap Route →
-              </Text>
-              <Text style={styles.hintSub}>
-                Right-click (or long-press) the map to report a camera
-              </Text>
-            </View>
-          )}
-
-          {/* Footer links (hidden while a route sheet is open so they don't cover its buttons) */}
+          {/* Unified centered bottom dock: camera filter pills + footer links + sync badge */}
           {!result && (
-          <View style={styles.footer} pointerEvents="box-none">
-            {[
-              ['About', '/about'],
-              ['Privacy', '/privacy'],
-              ['Terms', '/terms'],
-              ['Contact', '/contact'],
-            ].map(([label, path]) => (
-              <TouchableOpacity key={path} onPress={() => navigate(path)}>
-                <Text style={styles.footerLink}>{label}</Text>
+          <View style={styles.bottomDock} pointerEvents="box-none">
+            <View style={styles.cameraFilterRow}>
+              {(
+                [
+                  ['alpr', 'ALPR', '#E74C3C'],
+                  ['speed', 'Speed', '#f59e0b'],
+                  ['red_light', 'Red-Light', '#a855f7'],
+                ] as [CameraCategory, string, string][]
+              ).map(([key, label, color]) => {
+                const on = visibleCategories[key];
+                return (
+                  <TouchableOpacity
+                    key={key}
+                    onPress={() => toggleCategory(key)}
+                    activeOpacity={0.75}
+                    style={[
+                      styles.cameraFilterPill,
+                      {
+                        borderColor: on ? color : '#334155',
+                        backgroundColor: on ? `${color}26` : 'rgba(13,13,30,0.82)',
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.cameraFilterDot,
+                        { backgroundColor: color, opacity: on ? 1 : 0.35 },
+                      ]}
+                    />
+                    <Text style={[styles.cameraFilterText, !on && styles.cameraFilterTextOff]}>
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <View style={styles.footer} pointerEvents="box-none">
+              {[
+                ['About', '/about'],
+                ['Privacy', '/privacy'],
+                ['Terms', '/terms'],
+                ['Contact', '/contact'],
+              ].map(([label, path]) => (
+                <TouchableOpacity key={path} onPress={() => navigate(path)}>
+                  <Text style={styles.footerLink}>{label}</Text>
+                </TouchableOpacity>
+              ))}
+              <TouchableOpacity onPress={() => navigate('/portals')}>
+                <Text style={[styles.footerLink, { color: '#60a5fa' }]}>📊 Portals</Text>
               </TouchableOpacity>
-            ))}
-            <TouchableOpacity onPress={() => navigate('/portals')}>
-              <Text style={[styles.footerLink, { color: '#60a5fa' }]}>📊 Portals</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => navigate('/lockdown')}>
-              <Text style={[styles.footerLink, { color: '#4ade80' }]}>🛡️ Lockdown</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => Linking.openURL('https://ko-fi.com/fourthroute')}>
-              <Text style={[styles.footerLink, { color: '#E8C97A' }]}>☕ Donate</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => Linking.openURL('https://instagram.com/fourthroute')}>
-              <Text style={[styles.footerLink, { color: '#f472b6' }]}>📷 @fourthroute</Text>
-            </TouchableOpacity>
+              <TouchableOpacity onPress={() => navigate('/lockdown')}>
+                <Text style={[styles.footerLink, { color: '#4ade80' }]}>🛡️ Lockdown</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => Linking.openURL('https://ko-fi.com/fourthroute')}>
+                <Text style={[styles.footerLink, { color: '#E8C97A' }]}>☕ Donate</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => Linking.openURL('https://instagram.com/fourthroute')}>
+                <Text style={[styles.footerLink, { color: '#f472b6' }]}>📷 @fourthroute</Text>
+              </TouchableOpacity>
+            </View>
+
+            {syncStatus && (
+              <View style={styles.syncBadge} pointerEvents="none">
+                <Text style={styles.syncBadgeText}>{syncStatus}</Text>
+              </View>
+            )}
           </View>
           )}
         </View>
@@ -270,18 +308,50 @@ const styles = StyleSheet.create({
     borderRadius: 10, margin: 10, padding: 10,
   },
   errorText: { color: '#E74C3C', fontSize: 13 },
-  hint: {
-    backgroundColor: '#1a1a2ecc',
-    margin: 10, padding: 12,
-    borderRadius: 12, alignItems: 'center',
-    borderWidth: 1, borderColor: '#333',
-  },
-  hintText: { color: '#eee', textAlign: 'center', fontSize: 13, fontWeight: '500' },
-  hintSub: { color: '#aaa', textAlign: 'center', fontSize: 11, marginTop: 4 },
-  footer: {
+  bottomDock: {
     position: 'absolute' as any,
-    bottom: 52,
-    left: 8, right: 8,
+    bottom: 48,
+    left: 8,
+    right: 8,
+    alignItems: 'center',
+    gap: 6,
+  },
+  cameraFilterRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(13,13,30,0.88)',
+    borderWidth: 1,
+    borderColor: '#2a2a4a',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  cameraFilterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  cameraFilterDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  cameraFilterText: {
+    color: '#f8fafc',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  cameraFilterTextOff: {
+    color: '#64748b',
+  },
+  footer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
@@ -289,21 +359,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   footerLink: {
-    color: '#aaa',
-    fontSize: 12,
+    color: '#cbd5e1',
+    fontSize: 11.5,
+    fontWeight: '600',
     paddingHorizontal: 8,
     paddingVertical: 4,
-    backgroundColor: 'rgba(13,13,30,0.75)',
-    borderRadius: 6,
+    backgroundColor: 'rgba(13,13,30,0.84)',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#2a2a4a',
+    overflow: 'hidden' as any,
   },
   syncBadge: {
-    position: 'absolute' as any,
-    bottom: 28,
-    left: 8,
     backgroundColor: 'rgba(13,13,30,0.82)',
     borderRadius: 8,
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 3,
     borderWidth: 1,
     borderColor: '#2a2a4a',
   },

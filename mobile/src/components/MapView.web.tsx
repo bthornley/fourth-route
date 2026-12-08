@@ -20,6 +20,7 @@ interface Props {
   onMapLongPress?: (lat: number, lon: number) => void;
   flyTo?: { lng: number; lat: number; zoom: number };
   userLocation?: { lat: number; lon: number } | null;
+  visibleCategories?: Record<CameraCategory, boolean>;
 }
 
 const DEFAULT_CENTER: [number, number] = [-97.0, 38.5];
@@ -29,15 +30,24 @@ const DETAIL_ZOOM_THRESHOLD = 7.5;
 // Lighter map style — easier to read, cameras pop more
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/positron';
 
-export function MapView({ privacyLine, standardLine, cameras, onMapLongPress, flyTo, userLocation }: Props) {
+export function MapView({
+  privacyLine,
+  standardLine,
+  cameras,
+  onMapLongPress,
+  flyTo,
+  userLocation,
+  visibleCategories: controlledCategories,
+}: Props) {
   const mapContainer = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const hasTrackedBrowse = useRef(false);
-  const [visibleCategories, setVisibleCategories] = useState<Record<CameraCategory, boolean>>({
+  const [internalCategories] = useState<Record<CameraCategory, boolean>>({
     alpr: true,
     speed: true,
     red_light: true,
   });
+  const visibleCategories = controlledCategories ?? internalCategories;
 
   // ── Fly to state when selected ─────────────────────────────────────────────
   useEffect(() => {
@@ -1037,62 +1047,6 @@ export function MapView({ privacyLine, standardLine, cameras, onMapLongPress, fl
         ref={mapContainer}
         style={{ width: '100%', height: '100%', borderRadius: 12, overflow: 'hidden' }}
       />
-      <div
-        style={{
-          position: 'absolute',
-          bottom: 28,
-          right: 10,
-          display: 'flex',
-          gap: 6,
-          backgroundColor: 'rgba(13, 13, 30, 0.88)',
-          border: '1px solid #2a2a4a',
-          borderRadius: 10,
-          padding: '5px 8px',
-          zIndex: 5,
-          flexWrap: 'wrap',
-        }}
-      >
-        {(
-          [
-            ['alpr', 'ALPR', '#E74C3C'],
-            ['speed', 'Speed', '#f59e0b'],
-            ['red_light', 'Red-Light', '#a855f7'],
-          ] as [CameraCategory, string, string][]
-        ).map(([key, label, color]) => {
-          const on = visibleCategories[key];
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setVisibleCategories(prev => ({ ...prev, [key]: !prev[key] }))}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                padding: '3px 7px',
-                borderRadius: 999,
-                border: `1px solid ${on ? color : '#334155'}`,
-                background: on ? `${color}22` : 'transparent',
-                color: on ? '#f8fafc' : '#64748b',
-                fontSize: 11,
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              <span
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: '50%',
-                  backgroundColor: color,
-                  opacity: on ? 1 : 0.35,
-                }}
-              />
-              {label}
-            </button>
-          );
-        })}
-      </div>
     </div>
   );
 }

@@ -402,6 +402,7 @@ export function SearchPanel({
   const [radiusM, setRadiusM] = useState(120);
   const [vehicle, setVehicle] = useState<VehicleType>('gas_avg');
   const [avoidEnforcement, setAvoidEnforcement] = useState(false);
+  const [showDemos, setShowDemos] = useState(false);
   const [showOpts, setShowOpts] = useState(false);
   const [internalCollapsed, setInternalCollapsed] = useState(false);
   const [locLoading, setLocLoading] = useState(false);
@@ -768,8 +769,34 @@ export function SearchPanel({
         </View>
       )}
 
-      {/* 1-Click Demo Commute Routes */}
-      {!origin && !dest && !hasRoute && (
+      {/* Compact Toggle Row: Demo Routes + Vehicle/Camera Options */}
+      <View style={styles.secondaryLinksRow}>
+        {!origin && !dest && !hasRoute && (
+          <TouchableOpacity
+            style={[styles.optsToggle, showDemos && styles.optsToggleActive]}
+            onPress={() => setShowDemos(v => !v)}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.optsToggleText}>
+              {showDemos ? '▲ Hide demos' : '⚡ Demo routes ▾'}
+            </Text>
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity
+          style={[styles.optsToggle, showOpts && styles.optsToggleActive]}
+          onPress={() => setShowOpts(v => !v)}
+          activeOpacity={0.7}
+        >
+          <Text style={styles.optsToggleText}>
+            {showOpts
+              ? '▲ Hide options'
+              : `⚙️ ${VEHICLE_PROFILES[vehicle].emoji} ${radiusM}m${avoidEnforcement ? ' · Avoid All' : ''} ▾`}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Expandable 1-Click Demo Commute Routes */}
+      {showDemos && !origin && !dest && !hasRoute && (
         <View style={styles.demoContainer}>
           <View style={styles.demoHeader}>
             <Text style={styles.demoTitle}>⚡ 1-Click Demo Commutes</Text>
@@ -790,17 +817,6 @@ export function SearchPanel({
           </View>
         </View>
       )}
-
-      {/* Options toggle */}
-      <TouchableOpacity
-        style={styles.optsToggle}
-        onPress={() => setShowOpts(v => !v)}
-        activeOpacity={0.7}
-      >
-        <Text style={styles.optsToggleText}>
-          {showOpts ? '▲ Hide vehicle, radius & camera mode' : `⚙️ ${VEHICLE_PROFILES[vehicle].emoji} ${VEHICLE_PROFILES[vehicle].label} · ${radiusM}m${avoidEnforcement ? ' · Avoid Speed/Red-Light' : ''}`}
-        </Text>
-      </TouchableOpacity>
 
       {showOpts && (
         <View style={{ zIndex: 1 }}>
@@ -1151,7 +1167,17 @@ const styles = StyleSheet.create({
   dropMain:    { color: '#ffffff', fontSize: 13, fontWeight: '600' },
   dropSub:     { color: '#a0a0c0', fontSize: 11, marginTop: 2 },
 
-  optsToggle:     { alignSelf: 'center', paddingVertical: 5, paddingHorizontal: 12, marginVertical: 4, borderRadius: 8, backgroundColor: '#111127', borderWidth: 1, borderColor: '#2a2a4a' },
+  secondaryLinksRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 7,
+    marginBottom: 2,
+  },
+  optsToggle:     { paddingVertical: 5, paddingHorizontal: 11, borderRadius: 8, backgroundColor: '#111127', borderWidth: 1, borderColor: '#2a2a4a' },
+  optsToggleActive: { borderColor: '#E8C97A88', backgroundColor: '#1a1a36' },
   optsToggleText: { color: '#E8C97A', fontSize: 11.5, fontWeight: '600' },
 
   row:     { marginBottom: 8, marginTop: 4 },
