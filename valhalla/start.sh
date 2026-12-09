@@ -3,13 +3,13 @@ set -euo pipefail
 
 TILES_TAR="/custom_files/valhalla_tiles.tar"
 VERSION_FILE="/custom_files/.tiles_version"
-TARGET_VERSION="v10-tiles-50states"
-TILES_PARTS="${TILES_PARTS:-partaa partab partac partad partae partaf partag}"
+TARGET_VERSION="v11-tiles-50states"
+TILES_PARTS="${TILES_PARTS_V11:-partaa partab partac partad}"
 
-echo "=== Fourth Route — Valhalla 50-State + D.C. tiles startup ($TARGET_VERSION) ==="
+echo "=== Fourth Route — Valhalla 50-State + D.C. unified tiles startup ($TARGET_VERSION) ==="
 mkdir -p /custom_files
 
-TILES_URL="${TILES_URL_V10:-https://github.com/bthornley/fourth-route/releases/download/v10-tiles-50states/valhalla_tiles.tar.gz.partaa}"
+TILES_URL="${TILES_URL_V11:-https://github.com/bthornley/fourth-route/releases/download/v11-tiles-50states/valhalla_tiles.tar.gz.partaa}"
 CURRENT_VERSION="$(cat "$VERSION_FILE" 2>/dev/null || true)"
 
 # Download or upgrade tiles cleanly when missing or version changes
