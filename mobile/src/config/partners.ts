@@ -26,17 +26,20 @@ export const INSTAGRAM_URL = 'https://instagram.com/fourthroute';
 export const GITHUB_URL = 'https://github.com/bthornley/fourth-route';
 
 /**
- * SLNT Black Friday + Cyber Monday window: Nov 18 00:00 ET (05:00Z) through
- * Nov 30 23:59 PT (Dec 1 07:59Z). Automatically reverts to standard 10% off Dec 1.
+ * SLNT End-of-Year Sale window: Dec 15 00:00 ET (05:00Z) through
+ * Dec 31 23:59 PT (Jan 1 2027 07:59Z). Reverts to standard 10% off Jan 1.
  */
-function isSlntBfcmActive(now = new Date()): boolean {
-  const start = Date.UTC(2026, 10, 18, 5, 0, 0);
-  const end = Date.UTC(2026, 11, 1, 8, 0, 0);
+function getSlntEoyPhase(now = new Date()): 'upcoming' | 'active' | 'standard' {
+  const start = Date.UTC(2026, 11, 15, 5, 0, 0);
+  const end = Date.UTC(2027, 0, 1, 8, 0, 0);
   const ts = now.getTime();
-  return ts >= start && ts < end;
+  if (ts < start) return 'upcoming';
+  if (ts < end) return 'active';
+  return 'standard';
 }
 
-const slntBfcm = isSlntBfcmActive();
+const slntEoyPhase = getSlntEoyPhase();
+const slntEoyActive = slntEoyPhase === 'active';
 
 export const PARTNERS: Record<'slnt', PartnerConfig> = {
   slnt: {
@@ -56,19 +59,26 @@ export const PARTNERS: Record<'slnt', PartnerConfig> = {
     ],
     url: 'https://www.slnt.com/FOURTHROUTE',
     promoCode: 'FOURTHROUTE',
-    promoBoxLabel: slntBfcm ? 'REFERRAL LINK + CODE' : '10% OFF CODE',
+    promoBoxLabel: slntEoyActive ? 'REFERRAL LINK + CODE' : '10% OFF CODE',
     promoBoxValue: 'FOURTHROUTE',
-    seasonalNote: slntBfcm
-      ? '🔥 Black Friday + Cyber Monday (Nov 18–30): 20% off sitewide + free gifts ($1+ Privacy Sticker · $150+ RFID Wallet · $250+ Compact Sling) applied automatically via slnt.com/FOURTHROUTE — or use code FOURTHROUTE.'
-      : '✓ 10% off automatically via slnt.com/FOURTHROUTE (or code FOURTHROUTE) · Nov 18–30 BFCM: 20% off sitewide + free tiered gifts ($1+ sticker, $150+ RFID wallet, $250+ sling) via link.',
-    offerBadge: slntBfcm
-      ? '20% Off Sitewide + Free Gifts (Nov 18–30 via FOURTHROUTE)'
-      : '10% Off via Link or Code FOURTHROUTE',
-    ctaLabel: slntBfcm
-      ? 'Go SLNT · Shop BFCM via Referral Link (20% Off + Free Gifts) ↗'
-      : 'Go SLNT · Shop via Referral Link (10% Off) ↗',
-    shortPillLabel: slntBfcm ? '📵 Go SLNT® (20% Off + Free Gifts)' : '📵 Go SLNT® (10% Off)',
-    shortHeroSub: slntBfcm ? '20% Off + Free Gifts ↗' : '10% Off via Link ↗',
+    seasonalNote:
+      slntEoyPhase === 'active'
+        ? '🎯 End-of-Year Sale (Dec 15–31): Up to 40% off select SLNT® gear + FREE RFID Blocking Card Wallet on $150+ orders via slnt.com/FOURTHROUTE — plus code FOURTHROUTE (10% off eligible items).'
+        : slntEoyPhase === 'upcoming'
+          ? '✓ 10% off eligible gear automatically via slnt.com/FOURTHROUTE (or code FOURTHROUTE) · Upcoming Dec 15–31 End-of-Year Sale: Up to 40% off select gear + FREE RFID Blocking Card Wallet at $150+.'
+          : '✓ 10% off automatically via slnt.com/FOURTHROUTE (or code FOURTHROUTE) — every order helps fund Fourth Route’s free 50-state server costs.',
+    offerBadge: slntEoyActive
+      ? 'Up to 40% Off + Free Wallet $150+ (Dec 15–31 via FOURTHROUTE)'
+      : slntEoyPhase === 'upcoming'
+        ? '10% Off · Dec 15–31 Up to 40% Off'
+        : '10% Off via Link or Code FOURTHROUTE',
+    ctaLabel: slntEoyActive
+      ? 'Go SLNT · Shop End-of-Year Sale via Referral Link (Up to 40% Off) ↗'
+      : 'Go SLNT · Shop via Referral Link (Code FOURTHROUTE) ↗',
+    shortPillLabel: slntEoyActive
+      ? '📵 Go SLNT® (Up to 40% Off + Free Wallet)'
+      : '📵 Go SLNT® (10% Off)',
+    shortHeroSub: slntEoyActive ? 'Up to 40% Off + Free Wallet ↗' : '10% Off via Link ↗',
     accentColor: '#38bdf8',
   },
 };
