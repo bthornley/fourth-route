@@ -1,0 +1,52 @@
+name: Sync Enforcement Cameras (Speed & Red-Light)
+
+on:
+  schedule:
+    - cron: '0 10 * * 3'   # Wednesdays 10am UTC (2am PT — off-peak, separate from Sunday ALPR sync)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'open_data_only (~20s weekly portal/hotspot sync) or full (includes nationwide Overpass)'
+        required: true
+        default: 'open_data_only'
+        type: choice
+        options:
+          - open_data_only
+          - full
+
+jobs:
+  sync-enforcement:
+    name: Open Data + OSM Enforcement → Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install psycopg2-binary requests python-dotenv
+
+      - name: Sync Speed & Red-Light Cameras
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL }}
+        run: |
+          MODE="${{ github.event.inputs.mode }}"
+          if [ -z "$MODE" ]; then
+            # Automated schedule: run full OSM enforcement refresh on 1st Wednesday (day <= 7), open_data_only otherwise
+            DAY=$(date -u +%d)
+            if [ "$((10#$DAY))" -le 7 ]; then
+              MODE="full"
+            else
+              MODE="open_data_only"
+            fi
+          fi
+          echo "Running enforcement sync in mode=$MODE"
+          if [ "$MODE" = "full" ]; then
+            python etl/sync_enforcement_cameras.py
+          else
+            python etl/sync_enforcement_cameras.py --skip-osm
+          fi

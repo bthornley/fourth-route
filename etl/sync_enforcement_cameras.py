@@ -908,13 +908,19 @@ def main():
             except Exception as e:
                 log.warning(f"{label} failed: {e}")
 
-        chi_cams, chi_hs = fetch_chicago()
-        all_cams.extend(chi_cams)
-        all_hotspots.extend(chi_hs)
+        try:
+            chi_cams, chi_hs = fetch_chicago()
+            all_cams.extend(chi_cams)
+            all_hotspots.extend(chi_hs)
+        except Exception as e:
+            log.warning(f"Chicago Open Data failed: {e}")
 
-        east_cams, east_hs = fetch_dc_baltimore_md_portland()
-        all_cams.extend(east_cams)
-        all_hotspots.extend(east_hs)
+        try:
+            east_cams, east_hs = fetch_dc_baltimore_md_portland()
+            all_cams.extend(east_cams)
+            all_hotspots.extend(east_hs)
+        except Exception as e:
+            log.warning(f"East Coast / Portland open data failed: {e}")
 
         if not args.skip_osm:
             all_cams.extend(fetch_osm_enforcement())

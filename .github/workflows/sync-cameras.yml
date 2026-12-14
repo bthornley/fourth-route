@@ -63,11 +63,12 @@ jobs:
           conn = psycopg2.connect(os.environ["DATABASE_URL"])
           conn.autocommit = True
           cur = conn.cursor()
+          cur.execute("SET statement_timeout = '10min'")
           for sql_path in ("db/jurisdictions.sql", "db/agency_portals.sql"):
               cur.execute(Path(sql_path).read_text(encoding="utf-8"))
           cur.execute("SELECT COUNT(*), COUNT(*) FILTER (WHERE has_verified_portal) FROM camera_agency")
           cam_total, portal_matched = cur.fetchone()
-          cur.execute("SELECT COUNT(*), MAX(last_updated), MIN(last_updated) FROM agency_portals")
+          cur.execute("SELECT COUNT(*), MAX(data_last_updated), MIN(data_last_updated) FROM agency_portals")
           portals, newest, oldest = cur.fetchone()
           conn.close()
           print(f"Accountability views refreshed: {cam_total:,} cameras ({portal_matched:,} matched to verified portals)")
