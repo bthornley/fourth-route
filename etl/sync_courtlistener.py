@@ -13,7 +13,11 @@ import sys
 import time
 import psycopg2
 import requests
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv(*_args, **_kwargs):
+        return False
 
 SEARCH_URL = "https://www.courtlistener.com/api/rest/v4/search/"
 SEARCH_TASKS = [

@@ -13,7 +13,11 @@ import sys
 import time
 import psycopg2
 import requests
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv(*_args, **_kwargs):
+        return False
 
 TOKEN_URL = "https://accounts.muckrock.com/api/token/"
 API_V2 = "https://www.muckrock.com/api_v2"

@@ -13,7 +13,11 @@ import re
 import sys
 import psycopg2
 import requests
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv(*_args, **_kwargs):
+        return False
 
 USASPENDING_URL = "https://api.usaspending.gov/api/v2/search/spending_by_award/"
 KEYWORDS = ["Flock Safety", "Flock Group"]
