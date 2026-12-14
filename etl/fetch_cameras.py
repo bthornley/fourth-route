@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import sys
+import math
 import time
 import logging
 from datetime import datetime, timezone
@@ -42,8 +43,8 @@ DATABASE_URL = os.getenv(
 )
 
 OVERPASS_URLS = [
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
 ]
 
 # Query for all ALPR/ANPR and Flock Safety nodes in OSM
@@ -115,10 +116,14 @@ def parse_element(el: dict):
 
     tags = el.get("tags", {})
     direction_raw = tags.get("camera:direction") or tags.get("direction")
-    try:
-        direction = int(float(direction_raw)) if direction_raw else None
-    except (ValueError, TypeError):
-        direction = None
+    direction = None
+    if direction_raw:
+        try:
+            d_val = float(direction_raw)
+            if math.isfinite(d_val) and -360 <= d_val <= 360:
+                direction = int(round(d_val)) % 360
+        except (ValueError, TypeError, OverflowError):
+            direction = None
 
     # Identify operator / manufacturer / brand
     op = tags.get("operator")
@@ -307,6 +312,7 @@ def run(bbox=None, exit_on_error: bool = True) -> bool:
     except Exception as e:
         error = str(e)
         log.error(f"Sync failed: {e}")
+        conn.rollback()
 
     finally:
         log_sync(conn, "osm", started_at, inserted, updated, deleted, error)
