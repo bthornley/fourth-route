@@ -219,7 +219,7 @@ export function EvidencePage({ navigate }: Props) {
         {data && (
           <View style={{ gap: 14 }}>
             <View style={styles.summaryBanner}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 220 }}>
                 <Text style={styles.bannerTitle}>{activeLabel || `${data.lat.toFixed(5)}, ${data.lon.toFixed(5)}`}</Text>
                 <Text style={styles.bannerSub}>
                   {data.summary.total_cameras} cameras within {data.radius_m}m · Privacy-safe lookup (no search logged)
