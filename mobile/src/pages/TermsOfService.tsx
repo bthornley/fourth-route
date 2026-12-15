@@ -29,7 +29,7 @@ export function TermsOfService({ navigate }: Props) {
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         <Text style={styles.pageTitle}>Terms of Service</Text>
-        <Text style={styles.updated}>Last updated: September 2026</Text>
+        <Text style={styles.updated}>Last updated: December 2026</Text>
 
         <Text style={styles.lead}>
           Fourth Route is a free, open-source public interest project. These terms are intentionally plain. By using the app, you agree to them.
@@ -66,7 +66,10 @@ export function TermsOfService({ navigate }: Props) {
 
         <Section title="Not legal advice">
           <Body>
-            Fourth Route provides navigational information only. Nothing in this app constitutes legal advice. If you have concerns about surveillance, data retention, or your legal rights, consult a qualified attorney or contact organizations such as the Electronic Frontier Foundation (eff.org) or the ACLU (aclu.org).
+            Fourth Route provides navigational, transparency, and public-records reference tools for informational purposes only. Nothing in this app — including camera lookups, discovery memos, ticket-contest or defense packet drafts, FOIA/public-records templates, compliance or opt-out notices, statutory summaries, or links to external municipal, court, or third-party websites — constitutes legal advice, nor does using or contacting Fourth Route create an attorney-client relationship.
+          </Body>
+          <Body>
+            Laws, court rules, calibration requirements, and contest deadlines vary by jurisdiction and change over time. You are solely responsible for verifying deadlines, procedures, and accuracy with the relevant agency or court, and should consult a qualified attorney or organizations such as the Electronic Frontier Foundation (eff.org) or the ACLU (aclu.org) for legal advice on any citation, case, or privacy rights question.
           </Body>
         </Section>
 
@@ -87,7 +90,7 @@ export function TermsOfService({ navigate }: Props) {
             Fourth Route is provided <Bold>"as is,"</Bold> without warranty of any kind, express or implied. We make no warranty that the service will be uninterrupted, error-free, or that route calculations are accurate for any particular use case.
           </Body>
           <Body>
-            To the maximum extent permitted by applicable law, the authors and contributors of Fourth Route are not liable for any damages arising from use of the service, including routing errors, data inaccuracies, or service interruptions.
+            To the maximum extent permitted by applicable law, the authors and contributors of Fourth Route are not liable for any damages arising from use of the service, including routing errors, data inaccuracies, service interruptions, missed deadlines, reliance on generated templates or statutory summaries, or third-party external links.
           </Body>
         </Section>
 
