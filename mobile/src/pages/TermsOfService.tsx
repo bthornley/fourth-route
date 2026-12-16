@@ -94,6 +94,12 @@ export function TermsOfService({ navigate }: Props) {
           </Body>
         </Section>
 
+        <Section title="Third-party trademarks & public records">
+          <Body>
+            "Flock Safety" and all other vendor, manufacturer, product, and agency names referenced in Fourth Route are trademarks or service marks of their respective owners. Fourth Route is an independent, unaffiliated public-interest project; vendor names appear solely for descriptive identification and nominative fair use in connection with publicly sourced camera locations, government transparency portals, and public records.
+          </Body>
+        </Section>
+
         <Section title="Service changes">
           <Body>
             Because Fourth Route is open source, even if this hosted instance is discontinued, the codebase remains available for anyone to fork and self-host. We will make reasonable efforts to provide advance notice of significant service changes.
