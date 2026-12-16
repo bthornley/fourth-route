@@ -52,7 +52,7 @@ export function AboutPage({ navigate }: Props) {
           <Text style={styles.heroEmoji}>⚖️</Text>
           <Text style={styles.heroTitle}>Fourth Route</Text>
           <Text style={styles.heroTagline}>Navigate within your 4th Amendment rights</Text>
-          <Text style={styles.heroSub}>151,531 cameras mapped · Live privacy routing across all 50 US states + Washington, D.C.</Text>
+          <Text style={styles.heroSub}>158,000+ cameras mapped · 50-state privacy routing, police & retail audits, evidence discovery, and FOIA tools</Text>
           <TouchableOpacity style={styles.heroBtn} onPress={() => navigate('/')}>
             <Text style={styles.heroBtnText}>Open the map →</Text>
           </TouchableOpacity>
@@ -140,7 +140,7 @@ export function AboutPage({ navigate }: Props) {
             Camera counts are computed by decoding the route polyline to a geographic linestring and running a PostGIS <Text style={styles.code}>ST_DWithin</Text> spatial query — counting only cameras within 40 meters of the actual road geometry you drive on.
           </Text>
           <Text style={styles.body}>
-            <Text style={styles.highlight}>145,154 cameras</Text> are mapped across all 50 US states and Washington, D.C., paired with verified law enforcement transparency portal metadata (30-day scan volumes, search counts, retention periods, and agency sharing networks).
+            <Text style={styles.highlight}>158,000+ ALPR, speed, and red-light/RTOR cameras</Text> are mapped across all 50 US states and Washington, D.C., paired with 1,528 verified law enforcement transparency portals, retail surveillance audits, MuckRock FOIAs, CourtListener dockets, and Brady/ticket-contest discovery tools.
           </Text>
         </View>
 
@@ -221,7 +221,7 @@ export function AboutPage({ navigate }: Props) {
             </Text>
           </Text>
           {[
-            ['🛡️ Layer 01 · Fourth Route', 'Free, open-source optical ALPR avoidance across 151,531 mapped cameras and 1,528 police transparency portals.'],
+            ['🛡️ Layer 01 · Fourth Route', 'Free, open-source avoidance routing across 158,000+ ALPR, speed & red-light cameras, 1,528 police transparency portals, and discovery/FOIA self-help tools.'],
             ['📵 Layer 02 · SLNT® (@goslnt)', `The analog off switch: patented Silent Pocket® Faraday sleeves blocking Cellular, Wi-Fi, Bluetooth, GPS & RFID so your device only connects when you choose (${PARTNERS.slnt.offerBadge}).`],
             ['🧹 Layer 03 · Data Broker Opt-Out Hygiene', 'Sever the license-plate-to-home-address lookup chain across LexisNexis and commercial people-search brokers using direct CCPA/state privacy opt-outs.'],
             ['📋 Layer 04 · Ephemeral Turn-by-Turn', 'Use Fourth Route\u2019s built-in Turn-by-Turn step list or offline open-source maps so Big Tech navigation apps never log your route history.'],

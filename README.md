@@ -2,7 +2,7 @@
 
 **Navigate within your 4th Amendment rights.**
 
-Fourth Route is a free, open-source navigation app that maps **145,154 Automated License Plate Reader (ALPR) cameras across all 50 US states** and calculates driving routes that avoid as many cameras as possible — showing you the exact tradeoff in time, distance, and cameras skipped, alongside verified law enforcement agency transparency data.
+Fourth Route is a free, open-source anti-surveillance and civic accountability toolkit mapping **158,000+ Automated License Plate Reader (ALPR), speed, and red-light/RTOR cameras across all 50 US states + Washington, D.C.** — pairing turn-by-turn camera-avoidance routing with **1,528 police transparency portal audits, retail parking-lot tracking scorecards, ticket-contest/FOIA generators, and Brady/subpoena discovery lookups**.
 
 🌐 **Live at [fourthroute.org](https://fourthroute.org)** — no account required, no user tracking.  
 ☕ **Support server costs on [Ko-fi](https://ko-fi.com/fourthroute)**  
@@ -32,11 +32,17 @@ Enter an origin and destination (or tap a live demo corridor). Fourth Route comp
 | **North Park → City Heights (San Diego, CA)** | 13 cameras | **0 cameras** | **13 avoided (100%)** | 0.4 min faster |
 | **Las Vegas Strip → Chinatown, NV** | 8 cameras | **0 cameras** | **8 avoided (100%)** | +1.3 min |
 
+### Platform Modules Beyond Routing
+
+- **Agency & Retail Accountability (`/portals`):** Search 1,528 police ALPR portals, flag statutory compliance issues (CA SB 34 out-of-state/federal sharing, retention-cap overruns), audit corporate retail parking-lot ALPRs, track canceled contracts & federal grants, and generate FOIA, compliance, or ticket-contest packets.
+- **Evidence & Discovery Lookup (`/evidence`):** Enter any address or intersection to generate a Brady / subpoena discovery memo cross-referencing nearby ALPR & enforcement cameras, hidden search logs, MuckRock FOIAs, and CourtListener federal dockets.
+- **4-Layer Commuter Lockdown (`/lockdown`):** Defense-in-depth guide covering optical avoidance, Faraday hardware shielding, data-broker opt-outs, and ephemeral turn-by-turn navigation.
+
 ---
 
 ## Camera & Agency Transparency Data
 
-- **151,531 ALPR cameras mapped nationwide** across all 50 US states and Washington, D.C.
+- **158,000+ ALPR, speed & red-light/RTOR cameras mapped nationwide** across all 50 US states and Washington, D.C.
 - **50-State Active Privacy Routing (+ D.C.):** Real-time camera-avoidance routing enabled across all 50 US states and Washington, D.C., using custom 40-meter Valhalla exclusion polygons.
 - **Agency Transparency Profiles:** Tapping any camera marker reveals its operating jurisdiction and verified Flock Safety transparency portal metrics where published:
   - Operating agency & city/county jurisdiction (via US Census TIGER/Line spatial attribution)
@@ -55,15 +61,15 @@ Enter an origin and destination (or tap a live demo corridor). Fourth Route comp
 ```
 ┌──────────────────────┐     ┌────────────────────────────┐     ┌─────────────────────────┐
 │  React Native / Expo │────▶│  FastAPI (Railway)         │────▶│ Valhalla Routing Engine │
-│  MapLibre GL Web     │     │  /route/compare            │     │ 13-State Driving Graph  │
+│  MapLibre GL Web     │     │  /route/compare            │     │ 50-State + D.C. Graph   │
 │  (Vercel)            │     │  /cameras/bbox & /agency   │     │ (Railway)               │
 └──────────────────────┘     │  /geocode/search (proxied) │     └─────────────────────────┘
                              └─────────────┬──────────────┘
                                            │
                              ┌─────────────▼──────────────┐
                              │  PostgreSQL 16 + PostGIS   │
-                             │  145,154 cameras (50 US)   │
-                             │  Agency & TIGER/Line tables│
+                             │  158k+ cameras (50 states) │
+                             │  Portals, FOIAs & Dockets  │
                              └────────────────────────────┘
 ```
 
@@ -212,14 +218,14 @@ Returns `privacy_route`, `standard_route`, `overhead` (`extra_seconds`, `extra_m
 
 ## Roadmap
 
-- [x] Nationwide 50-state PostGIS camera database (**145,154 cameras**)
+- [x] Nationwide 50-state PostGIS camera database (**158,000+ ALPR, speed & red-light/RTOR cameras**)
 - [x] Verified law enforcement agency transparency portal attribution (**Eyes on Flock + Census TIGER/Line**)
-- [x] Iterative Valhalla polygon-exclusion privacy routing (`40m` road-corridor verification)
+- [x] Iterative Valhalla polygon-exclusion privacy routing (`40m` road-corridor verification) across all **50 US states + D.C.**
+- [x] Agency accountability hub (`/portals`), retail shadow-grid audits, compliance alerts & FOIA/ticket-contest generators
+- [x] Address/intersection evidence lookup & Brady/subpoena discovery memo generator (`/evidence`)
 - [x] Privacy-preserving server-side Nominatim geocoding proxy
 - [x] Live turn-by-turn browser navigation mode + Google/Apple Maps waypoint handoff
 - [x] In-app crowdsourced camera reporting & moderation queue
-- [x] Phase 1 multi-state privacy routing expansion (**CA, NV, TX, GA, IL, FL, OH, NY, VA, NC, AZ, WA, OR**)
-- [ ] Phase 2 full 50-state continental US Valhalla routing graph
 - [ ] Native iOS & Android offline-capable releases
 
 ---

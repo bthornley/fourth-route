@@ -176,7 +176,7 @@ export function LockdownPage({ navigate }: Props) {
         <View style={styles.hero}>
           <View style={styles.statusPill}>
             <Text style={styles.statusPillText}>
-              🛡️ 151,531 CAMERAS MAPPED · ALL 50 STATES ROUTING LIVE
+              🛡️ 158,000+ CAMERAS MAPPED · ALL 50 STATES ROUTING LIVE
             </Text>
           </View>
           <Text style={styles.heroTitle}>The 4-Layer Commuter Lockdown</Text>
@@ -289,15 +289,15 @@ export function LockdownPage({ navigate }: Props) {
           </View>
 
           <Text style={styles.body}>
-            Fourth Route pairs a 151,531-camera PostGIS spatial database with a custom Valhalla routing engine that draws 40-meter exclusion polygons around ALPR nodes — computing a clean privacy route alongside the standard route.
+            Fourth Route pairs a 158,000+-camera PostGIS spatial database (ALPR, speed, and red-light/RTOR sensors) with a custom Valhalla routing engine that draws 40-meter exclusion polygons around cameras — computing a clean privacy route alongside the standard route, backed by portal audits and discovery tools.
           </Text>
 
           <View style={styles.specsList}>
             {[
-              '151,531 ALPR cameras mapped across all 50 US states & D.C.',
-              '1,528 verified law enforcement transparency portals inspectable on tap',
+              '158,000+ ALPR, speed & red-light cameras mapped across all 50 US states & D.C.',
+              '1,528 verified law enforcement transparency portals & retail shadow-grid audits',
               'Live camera-avoiding privacy routing across all 50 US states & D.C.',
-              'Right-click or long-press anywhere on the map to self-report new cameras',
+              'Brady/subpoena evidence lookup, ticket-contest packets & state FOIA templates',
             ].map(spec => (
               <View key={spec} style={styles.specRow}>
                 <Text style={[styles.specCheck, { color: '#E8C97A' }]}>✓</Text>

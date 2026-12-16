@@ -30,8 +30,8 @@ if (!html.includes('/_vercel/insights')) {
 // Without these, shared links render as a bare URL. og:image must be an absolute URL.
 // Regenerate the image with: python3 scripts/generate_og_image.py
 const SITE = 'https://www.fourthroute.org';
-const OG_TITLE = 'Fourth Route: route around license plate cameras';
-const OG_DESC = 'See the ALPR (Flock) cameras on your drive and find a route that passes fewer. Free and open source. No account, no tracking.';
+const OG_TITLE = 'Fourth Route: Camera-Avoidance Routing, Transparency Audits & Discovery';
+const OG_DESC = 'Route around 158k+ ALPR, speed & red-light cameras across all 50 US states, audit police & retail surveillance portals, look up evidence & FOIAs. Free, open source, zero tracking.';
 const ogTags = [
   `<meta name="description" content="${OG_DESC}">`,
   `<meta property="og:type" content="website">`,
@@ -42,7 +42,7 @@ const ogTags = [
   `<meta property="og:image" content="${SITE}/og-image.png">`,
   `<meta property="og:image:width" content="1200">`,
   `<meta property="og:image:height" content="630">`,
-  `<meta property="og:image:alt" content="Fourth Route: a fastest route passing license plate cameras versus a route that goes around them">`,
+  `<meta property="og:image:alt" content="Fourth Route: camera-avoidance routing, police/retail surveillance audits, and evidence lookup">`,
   `<meta name="twitter:card" content="summary_large_image">`,
   `<meta name="twitter:title" content="${OG_TITLE}">`,
   `<meta name="twitter:description" content="${OG_DESC}">`,
