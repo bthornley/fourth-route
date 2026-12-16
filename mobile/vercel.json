@@ -3,6 +3,7 @@
   "installCommand": "npm install --legacy-peer-deps",
   "outputDirectory": "web-build",
   "framework": null,
+  "cleanUrls": true,
   "rewrites": [
     { "source": "/(.*)", "destination": "/index.html" }
   ],

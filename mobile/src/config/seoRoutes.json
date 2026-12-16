@@ -1,0 +1,61 @@
+{
+  "siteUrl": "https://www.fourthroute.org",
+  "routes": {
+    "/": {
+      "file": "index.html",
+      "title": "Fourth Route: Camera-Avoidance Routing, Transparency Audits & Discovery",
+      "description": "Route around 158k+ ALPR, speed & red-light cameras across all 50 US states, audit police & retail surveillance portals, look up evidence & FOIAs. Free, open source, zero tracking.",
+      "priority": "1.0",
+      "changefreq": "weekly"
+    },
+    "/portals": {
+      "file": "portals.html",
+      "title": "Police ALPR Transparency Portals, SB 34 Alerts & Retail Shadow Grid — Fourth Route",
+      "description": "Audit 1,528 police ALPR portals across 45 states, flag CA SB 34 out-of-state sharing and retention overruns, inspect retail parking-lot tracking, and generate FOIA or ticket-contest packets.",
+      "priority": "0.9",
+      "changefreq": "weekly"
+    },
+    "/evidence": {
+      "file": "evidence.html",
+      "title": "Surveillance Evidence, Camera Lookup & Brady Discovery Memos — Fourth Route",
+      "description": "Search any U.S. address or intersection to map nearby ALPR, speed, and red-light cameras, police transparency logs, MuckRock FOIAs, and CourtListener federal dockets.",
+      "priority": "0.9",
+      "changefreq": "weekly"
+    },
+    "/lockdown": {
+      "file": "lockdown.html",
+      "title": "4-Layer Commuter Privacy Lockdown Guide — Fourth Route",
+      "description": "Protect your commute beyond camera routing with Faraday RF shielding, data-broker opt-outs, and zero-history navigation.",
+      "priority": "0.8",
+      "changefreq": "monthly"
+    },
+    "/about": {
+      "file": "about.html",
+      "title": "About Fourth Route — Open-Source Anti-Surveillance & Civic Accountability",
+      "description": "Learn how Fourth Route combines 50-state Valhalla avoidance routing, 1,528 audited police transparency portals, and legal discovery lookup tools under AGPL-3.0.",
+      "priority": "0.8",
+      "changefreq": "monthly"
+    },
+    "/privacy": {
+      "file": "privacy.html",
+      "title": "Privacy Policy — Fourth Route",
+      "description": "Fourth Route collects no accounts, route history, search logs, or tracking cookies. Read our full architecture and privacy disclosure.",
+      "priority": "0.4",
+      "changefreq": "monthly"
+    },
+    "/terms": {
+      "file": "terms.html",
+      "title": "Terms of Service — Fourth Route",
+      "description": "Plain-English Terms of Service, AGPL-3.0 licensing, nominative fair use, and informational legal disclaimers for Fourth Route.",
+      "priority": "0.4",
+      "changefreq": "monthly"
+    },
+    "/contact": {
+      "file": "contact.html",
+      "title": "Contact Fourth Route — Press, Legal & Licensing Inquiries",
+      "description": "Contact the Fourth Route maintainers regarding privacy, commercial licensing, camera data, press, or bug reports.",
+      "priority": "0.5",
+      "changefreq": "monthly"
+    }
+  }
+}

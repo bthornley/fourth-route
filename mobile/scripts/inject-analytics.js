@@ -4,6 +4,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const seoRoutes = require('../src/config/seoRoutes.json');
+const { generateSeo } = require('./generate-seo');
 
 const htmlPath = path.join(__dirname, '../web-build/index.html');
 let html = fs.readFileSync(htmlPath, 'utf8');
@@ -29,10 +31,22 @@ if (!html.includes('/_vercel/insights')) {
 // Social link previews (Facebook, Messenger, iMessage, X, Slack...).
 // Without these, shared links render as a bare URL. og:image must be an absolute URL.
 // Regenerate the image with: python3 scripts/generate_og_image.py
-const SITE = 'https://www.fourthroute.org';
-const OG_TITLE = 'Fourth Route: Camera-Avoidance Routing, Transparency Audits & Discovery';
-const OG_DESC = 'Route around 158k+ ALPR, speed & red-light cameras across all 50 US states, audit police & retail surveillance portals, look up evidence & FOIAs. Free, open source, zero tracking.';
+const SITE = seoRoutes.siteUrl;
+const HOME_META = seoRoutes.routes['/'];
+const OG_TITLE = HOME_META.title;
+const OG_DESC = HOME_META.description;
+const jsonLd = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'WebApplication',
+  name: 'Fourth Route',
+  url: `${SITE}/`,
+  applicationCategory: 'NavigationApplication',
+  operatingSystem: 'Web',
+  isAccessibleForFree: true,
+  description: OG_DESC,
+}).replace(/</g, '\\u003c');
 const ogTags = [
+  `<link rel="canonical" href="${SITE}/">`,
   `<meta name="description" content="${OG_DESC}">`,
   `<meta property="og:type" content="website">`,
   `<meta property="og:site_name" content="Fourth Route">`,
@@ -47,11 +61,13 @@ const ogTags = [
   `<meta name="twitter:title" content="${OG_TITLE}">`,
   `<meta name="twitter:description" content="${OG_DESC}">`,
   `<meta name="twitter:image" content="${SITE}/og-image.png">`,
+  `<script type="application/ld+json">${jsonLd}</script>`,
 ].join('');
+html = html.replace(/<title>[^<]*<\/title>/, `<title>${OG_TITLE}</title>`);
 if (!html.includes('property="og:title"')) {
   html = html.replace('</head>', `${ogTags}</head>`);
   fs.writeFileSync(htmlPath, html);
-  console.log('✅ Injected Open Graph / Twitter preview tags');
+  console.log('✅ Injected Open Graph / Twitter preview tags + JSON-LD');
 }
 const ogSrc = path.join(__dirname, '../assets/og-image.png');
 if (fs.existsSync(ogSrc)) {
@@ -117,6 +133,11 @@ delete vConfig.outputDirectory;
 delete vConfig.buildCommand;
 delete vConfig.installCommand;
 fs.writeFileSync(dstVercel, JSON.stringify(vConfig, null, 2));
+
+generateSeo().catch(err => {
+  console.error('❌ SEO generation failed:', err);
+  process.exit(1);
+});
 
 // Copy .vercel/project.json (when present locally) so CLI knows which project to deploy to
 const srcProj = path.join(__dirname, '../.vercel/project.json');

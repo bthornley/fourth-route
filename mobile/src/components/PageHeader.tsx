@@ -15,6 +15,8 @@ export type PageRoute =
   | '/evidence'
   | '/lockdown'
   | '/about'
+  | '/agencies'
+  | '/guides'
   | '/privacy'
   | '/terms'
   | '/contact';
@@ -38,6 +40,8 @@ const PRIMARY_ITEMS: NavItem[] = [
 ];
 
 const SECONDARY_ITEMS: NavItem[] = [
+  { label: 'Directory', route: '/agencies', accent: '#E8C97A' },
+  { label: 'Guides', route: '/guides', accent: '#E8C97A' },
   { label: 'About', route: '/about', accent: '#E8C97A' },
   { label: 'Privacy', route: '/privacy', accent: '#E8C97A' },
   { label: 'Terms', route: '/terms', accent: '#E8C97A' },

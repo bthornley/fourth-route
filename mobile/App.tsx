@@ -20,6 +20,7 @@ import { EvidencePage } from './src/pages/EvidencePage';
 import { PrivacyPolicy } from './src/pages/PrivacyPolicy';
 import { TermsOfService } from './src/pages/TermsOfService';
 import { ContactPage } from './src/pages/ContactPage';
+import seoRoutes from './src/config/seoRoutes.json';
 
 function useNavigator() {
   const [loc, setLoc] = useState(() => ({
@@ -27,6 +28,13 @@ function useNavigator() {
     search: typeof window !== 'undefined' ? window.location.search || '' : '',
   }));
   const navigate = useCallback((to: string) => {
+    if (typeof window !== 'undefined' && /^\/(agency|agencies|guides)(\/|$)/.test(to)) {
+      try {
+        track('navigation', { page: to });
+      } catch {}
+      window.location.assign(to);
+      return;
+    }
     window.history.pushState(null, '', to);
     const [rawPath, rawSearch] = to.split('#')[0].split('?');
     setLoc({
@@ -74,6 +82,22 @@ function useSyncStatus(): string | null {
 
 export default function App() {
   const { path, search, navigate } = useNavigator();
+
+  // Keep document title, meta description & canonical URL synced on SPA navigation
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const routes = seoRoutes.routes as Record<string, { title: string; description: string }>;
+    const normalized = path === '/tools' || path === '/links' ? '/lockdown' : path;
+    const meta = routes[normalized] ?? routes['/'];
+    document.title = meta.title;
+    const descEl = document.querySelector('meta[name="description"]');
+    if (descEl) descEl.setAttribute('content', meta.description);
+    const canonEl = document.querySelector('link[rel="canonical"]');
+    if (canonEl) {
+      const canonPath = normalized === '/' ? '/' : normalized;
+      canonEl.setAttribute('href', `${seoRoutes.siteUrl}${canonPath}`);
+    }
+  }, [path]);
   const syncStatus = useSyncStatus();
 
   const {
