@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   Linking,
 } from 'react-native';
+import { PageHeader } from '../components/PageHeader';
 
 interface Props {
   navigate: (path: string) => void;
@@ -91,29 +92,7 @@ export function ContactPage({ navigate }: Props) {
 
   return (
     <View style={styles.root}>
-      {/* Navigation */}
-      <View style={styles.nav}>
-        <TouchableOpacity onPress={() => navigate('/')} style={styles.navBack}>
-          <Text style={styles.navBackText}>← Map</Text>
-        </TouchableOpacity>
-        <View style={styles.navLinks}>
-          <TouchableOpacity onPress={() => navigate('/about')}>
-            <Text style={styles.navLink}>About</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/privacy')}>
-            <Text style={styles.navLink}>Privacy</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/terms')}>
-            <Text style={styles.navLink}>Terms</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => Linking.openURL('https://github.com/bthornley/fourth-route')}>
-            <Text style={styles.navLink}>GitHub ↗</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+      <PageHeader activeRoute="/contact" navigate={navigate} />
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         {submitted ? (
@@ -235,21 +214,6 @@ export function ContactPage({ navigate }: Props) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0d0d1e', minHeight: '100vh' as any },
-  nav: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1e1e3a',
-    backgroundColor: '#0d0d1edd',
-  },
-  navBack: {},
-  navBackText: { color: '#E8C97A', fontSize: 14, fontWeight: '600' },
-  navLinks: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  navLink: { color: '#666', fontSize: 12 },
-  navDot: { color: '#333', fontSize: 12 },
 
   scroll: { flex: 1 },
   content: {

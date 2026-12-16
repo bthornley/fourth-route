@@ -16,6 +16,7 @@ import {
   lookupEvidence,
   EvidenceLookupResponse,
 } from '../services/api';
+import { PageHeader } from '../components/PageHeader';
 import {
   buildEvidenceDiscoveryMemo,
   downloadTextFile,
@@ -122,24 +123,7 @@ export function EvidencePage({ navigate }: Props) {
 
   return (
     <View style={styles.root}>
-      <View style={styles.nav}>
-        <TouchableOpacity onPress={() => navigate('/')} style={styles.navBack}>
-          <Text style={styles.navBackText}>← Map</Text>
-        </TouchableOpacity>
-        <View style={styles.navLinks}>
-          <TouchableOpacity onPress={() => navigate('/portals')}>
-            <Text style={[styles.navLink, { color: '#60a5fa', fontWeight: '700' }]}>📊 Portals</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/portals?tab=compliance')}>
-            <Text style={[styles.navLink, { color: '#fca5a5', fontWeight: '700' }]}>🚨 SB 34</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/lockdown')}>
-            <Text style={[styles.navLink, { color: '#4ade80', fontWeight: '700' }]}>🛡️ Lockdown</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+      <PageHeader activeRoute="/evidence" navigate={navigate} />
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         <View style={styles.hero}>
@@ -369,16 +353,6 @@ export function EvidencePage({ navigate }: Props) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0b0b1a' },
-  nav: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 16, paddingVertical: 12,
-    borderBottomWidth: 1, borderBottomColor: '#1e293b', backgroundColor: '#0f1024',
-  },
-  navBack: { paddingVertical: 4, paddingHorizontal: 8 },
-  navBackText: { color: '#93c5fd', fontSize: 13.5, fontWeight: '700' },
-  navLinks: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  navLink: { color: '#cbd5e1', fontSize: 12.5 },
-  navDot: { color: '#475569' },
   scroll: { flex: 1 },
   content: { maxWidth: 940, width: '100%' as any, alignSelf: 'center', padding: 16, paddingBottom: 60 },
   hero: { marginBottom: 16 },

@@ -22,22 +22,31 @@ import { TermsOfService } from './src/pages/TermsOfService';
 import { ContactPage } from './src/pages/ContactPage';
 
 function useNavigator() {
-  const [path, setPath] = useState(() =>
-    typeof window !== 'undefined' ? window.location.pathname : '/'
-  );
+  const [loc, setLoc] = useState(() => ({
+    path: typeof window !== 'undefined' ? window.location.pathname || '/' : '/',
+    search: typeof window !== 'undefined' ? window.location.search || '' : '',
+  }));
   const navigate = useCallback((to: string) => {
     window.history.pushState(null, '', to);
-    setPath(to.split('?')[0].split('#')[0] || '/');
+    const [rawPath, rawSearch] = to.split('#')[0].split('?');
+    setLoc({
+      path: rawPath || '/',
+      search: rawSearch ? `?${rawSearch}` : '',
+    });
     try {
       track('navigation', { page: to });
     } catch {}
   }, []);
   useEffect(() => {
-    const handler = () => setPath(window.location.pathname);
+    const handler = () =>
+      setLoc({
+        path: window.location.pathname || '/',
+        search: window.location.search || '',
+      });
     window.addEventListener('popstate', handler);
     return () => window.removeEventListener('popstate', handler);
   }, []);
-  return { path, navigate };
+  return { path: loc.path, search: loc.search, navigate };
 }
 
 function useSyncStatus(): string | null {
@@ -64,7 +73,7 @@ function useSyncStatus(): string | null {
 }
 
 export default function App() {
-  const { path, navigate } = useNavigator();
+  const { path, search, navigate } = useNavigator();
   const syncStatus = useSyncStatus();
 
   const {
@@ -126,7 +135,7 @@ export default function App() {
     return null;
   }
   if (path === '/about') return <><AboutPage navigate={navigate} /><Analytics /><SpeedInsights /></>;
-  if (path === '/portals') return <><PortalsPage navigate={navigate} /><Analytics /><SpeedInsights /></>;
+  if (path === '/portals') return <><PortalsPage navigate={navigate} navSearch={search} /><Analytics /><SpeedInsights /></>;
   if (path === '/evidence') return <><EvidencePage navigate={navigate} /><Analytics /><SpeedInsights /></>;
   if (path === '/lockdown' || path === '/tools' || path === '/links') {
     return <><LockdownPage navigate={navigate} /><Analytics /><SpeedInsights /></>;

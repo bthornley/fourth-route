@@ -1,5 +1,6 @@
 import React from 'react';
 import { ScrollView, View, Text, TouchableOpacity, StyleSheet, Linking } from 'react-native';
+import { PageHeader } from '../components/PageHeader';
 
 interface Props {
   navigate: (path: string) => void;
@@ -8,24 +9,7 @@ interface Props {
 export function PrivacyPolicy({ navigate }: Props) {
   return (
     <View style={styles.root}>
-      <View style={styles.nav}>
-        <TouchableOpacity onPress={() => navigate('/')} style={styles.navBack}>
-          <Text style={styles.navBackText}>← Map</Text>
-        </TouchableOpacity>
-        <View style={styles.navLinks}>
-          <TouchableOpacity onPress={() => navigate('/about')}>
-            <Text style={styles.navLink}>About</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/terms')}>
-            <Text style={styles.navLink}>Terms</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/contact')}>
-            <Text style={styles.navLink}>Contact</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+      <PageHeader activeRoute="/privacy" navigate={navigate} />
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         <Text style={styles.pageTitle}>Privacy Policy</Text>
@@ -173,11 +157,6 @@ function Check({ text }: { text: string }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0d0d1e', minHeight: '100vh' as any },
-  nav: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#1e1e3a' },
-  navBack: {},
-  navBackText: { color: '#E8C97A', fontSize: 14, fontWeight: '600' },
-  navLinks: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  navLink: { color: '#666', fontSize: 12 },
   navDot: { color: '#333', fontSize: 12 },
 
   scroll: { flex: 1 },

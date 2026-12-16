@@ -1,5 +1,6 @@
 import React from 'react';
 import { ScrollView, View, Text, TouchableOpacity, StyleSheet, Linking } from 'react-native';
+import { PageHeader } from '../components/PageHeader';
 import { PARTNERS, PARTNER_PROMO_CODE } from '../config/partners';
 
 interface Props {
@@ -9,45 +10,7 @@ interface Props {
 export function AboutPage({ navigate }: Props) {
   return (
     <View style={styles.root}>
-      {/* Nav */}
-      <View style={styles.nav}>
-        <TouchableOpacity onPress={() => navigate('/')} style={styles.navBack}>
-          <Text style={styles.navBackText}>← Map</Text>
-        </TouchableOpacity>
-        <View style={styles.navLinks}>
-          <TouchableOpacity onPress={() => navigate('/portals')}>
-            <Text style={[styles.navLink, { color: '#60a5fa', fontWeight: '700' }]}>📊 Portals</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/evidence')}>
-            <Text style={[styles.navLink, { color: '#38bdf8', fontWeight: '700' }]}>🔍 Evidence</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/lockdown')}>
-            <Text style={[styles.navLink, { color: '#4ade80', fontWeight: '700' }]}>🛡️ Lockdown</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/privacy')}>
-            <Text style={styles.navLink}>Privacy Policy</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/terms')}>
-            <Text style={styles.navLink}>Terms</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/contact')}>
-            <Text style={styles.navLink}>Contact</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => Linking.openURL('https://instagram.com/fourthroute')}>
-            <Text style={styles.navLink}>Instagram ↗</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => Linking.openURL('https://github.com/bthornley/fourth-route')}>
-            <Text style={styles.navLink}>GitHub ↗</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+      <PageHeader activeRoute="/about" navigate={navigate} />
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
 
@@ -384,12 +347,6 @@ export function AboutPage({ navigate }: Props) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0d0d1e', minHeight: '100vh' as any },
-  nav: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#1e1e3a', backgroundColor: '#0d0d1edd' },
-  navBack: {},
-  navBackText: { color: '#E8C97A', fontSize: 14, fontWeight: '600' },
-  navLinks: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' },
-  navLink: { color: '#94a3b8', fontSize: 12 },
-  navDot: { color: '#475569', fontSize: 12 },
 
   scroll: { flex: 1 },
   content: { maxWidth: 720, alignSelf: 'center', width: '100%', paddingHorizontal: 24, paddingBottom: 60 },

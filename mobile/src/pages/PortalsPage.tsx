@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   ScrollView,
   View,
@@ -31,6 +31,7 @@ import {
   ComplianceFeedResponse,
   RetailFeedResponse,
 } from '../services/api';
+import { PageHeader } from '../components/PageHeader';
 import { classifySharingPartners } from '../utils/networkIntelligence';
 import {
   STATE_RECORDS_LAWS,
@@ -42,6 +43,7 @@ import {
 
 interface Props {
   navigate: (path: string) => void;
+  navSearch?: string;
 }
 
 const SORT_OPTIONS: { key: AgencySortKey; label: string }[] = [
@@ -220,7 +222,7 @@ function readUrlParams(): {
   };
 }
 
-export function PortalsPage({ navigate }: Props) {
+export function PortalsPage({ navigate, navSearch }: Props) {
   const initial = useMemo(() => readUrlParams(), []);
 
   const [activeTab, setActiveTab] = useState<PortalsTabKey>(initial.tab);
@@ -268,6 +270,17 @@ export function PortalsPage({ navigate }: Props) {
   const [copiedShareKey, setCopiedShareKey] = useState<string | null>(null);
 
   const PAGE_SIZE = 75;
+
+  const prevNavSearch = useRef(navSearch);
+
+  // Sync tab/agency when top nav links change search params while already on /portals
+  useEffect(() => {
+    if (navSearch === prevNavSearch.current) return;
+    prevNavSearch.current = navSearch;
+    const parsed = readUrlParams();
+    setActiveTab(parsed.tab);
+    setSelectedSlug(parsed.agency);
+  }, [navSearch]);
 
   // Debounce search text
   useEffect(() => {
@@ -477,33 +490,10 @@ export function PortalsPage({ navigate }: Props) {
 
   return (
     <View style={styles.root}>
-      {/* Sticky Top Nav */}
-      <View style={styles.nav}>
-        <TouchableOpacity onPress={() => navigate('/')} style={styles.navBack}>
-          <Text style={styles.navBackText}>← Map</Text>
-        </TouchableOpacity>
-        <View style={styles.navLinks}>
-          <TouchableOpacity onPress={() => navigate('/evidence')}>
-            <Text style={[styles.navLink, { color: '#c084fc', fontWeight: '700' }]}>🔎 Evidence</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/lockdown')}>
-            <Text style={[styles.navLink, { color: '#4ade80', fontWeight: '700' }]}>🛡️ Lockdown</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/about')}>
-            <Text style={styles.navLink}>About</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => navigate('/privacy')}>
-            <Text style={styles.navLink}>Privacy</Text>
-          </TouchableOpacity>
-          <Text style={styles.navDot}>·</Text>
-          <TouchableOpacity onPress={() => Linking.openURL('https://instagram.com/fourthroute')}>
-            <Text style={styles.navLink}>@fourthroute ↗</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+      <PageHeader
+        activeRoute={activeTab === 'compliance' ? '/portals?tab=compliance' : '/portals'}
+        navigate={navigate}
+      />
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         {/* Hero */}
@@ -2227,21 +2217,6 @@ export function PortalsPage({ navigate }: Props) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0d0d1e' },
-  nav: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1f1f3a',
-    backgroundColor: '#0f0f24',
-  },
-  navBack: { paddingVertical: 4, paddingRight: 10 },
-  navBackText: { color: '#4ade80', fontSize: 13, fontWeight: '700' },
-  navLinks: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  navLink: { color: '#94a3b8', fontSize: 12.5 },
-  navDot: { color: '#475569', fontSize: 12 },
 
   scroll: { flex: 1 },
   content: {
