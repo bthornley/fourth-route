@@ -19,6 +19,10 @@ export function AboutPage({ navigate }: Props) {
             <Text style={[styles.navLink, { color: '#60a5fa', fontWeight: '700' }]}>📊 Portals</Text>
           </TouchableOpacity>
           <Text style={styles.navDot}>·</Text>
+          <TouchableOpacity onPress={() => navigate('/evidence')}>
+            <Text style={[styles.navLink, { color: '#38bdf8', fontWeight: '700' }]}>🔍 Evidence</Text>
+          </TouchableOpacity>
+          <Text style={styles.navDot}>·</Text>
           <TouchableOpacity onPress={() => navigate('/lockdown')}>
             <Text style={[styles.navLink, { color: '#4ade80', fontWeight: '700' }]}>🛡️ Lockdown</Text>
           </TouchableOpacity>
@@ -68,7 +72,7 @@ export function AboutPage({ navigate }: Props) {
             Automated License Plate Readers (ALPRs) photograph every vehicle that passes — at neighborhood entrances, shopping centers, school zones, highway on-ramps. The image is timestamped, geotagged, and uploaded instantly to a searchable database.
           </Text>
           <Text style={styles.body}>
-            This data is retained for months or years and shared across thousands of law enforcement agencies — with no warrant, no probable cause, and no notification to you. Vendors like Flock Safety, Motorola Solutions, and Rekor operate these networks commercially and sell data access to agencies, insurance companies, and data brokers.
+            This data is retained for months or years and shared across thousands of law enforcement agencies — with no warrant, no probable cause, and no notification to you. Commercial vendors operate roadside ALPR networks alongside expanding <Text style={styles.highlight}>FOIA-exempt corporate retail parking-lot grids</Text> and automated <Text style={styles.highlight}>speed and red-light/RTOR enforcement corridors</Text> that issue automated citations with minimal transparency.
           </Text>
           <Text style={styles.body}>
             A Brookings Institution analysis found ALPR deployments are <Text style={styles.highlight}>2.3× denser in majority-Black and Latino neighborhoods</Text> — surveillance concentrated where it is least consented to.
@@ -144,6 +148,52 @@ export function AboutPage({ navigate }: Props) {
           </Text>
         </View>
 
+        {/* Full Platform Suite */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>Platform suite</Text>
+          <Text style={styles.sectionTitle}>Four integrated privacy & civic accountability tools</Text>
+          {[
+            {
+              icon: '🗺️ Camera-Avoidance Routing & Alerts',
+              color: '#E8C97A',
+              desc: 'Toggle avoidance independently across ALPR, Speed, and Red-Light/RTOR cameras in all 50 states + D.C., with turn-by-turn navigation, voice chimes, and community sightings.',
+              cta: 'Open Map →',
+              path: '/',
+            },
+            {
+              icon: '📊 Agency & Retail Accountability Hub',
+              color: '#60a5fa',
+              desc: 'Audit 1,528 police transparency portals, flag CA SB 34 out-of-state sharing and retention overruns, inspect FOIA-exempt retail ALPR scorecards, track contract cancellations, and generate FOIA or ticket-contest packets.',
+              cta: 'Open Portals Hub →',
+              path: '/portals',
+            },
+            {
+              icon: '🔍 Evidence & Discovery Lookup',
+              color: '#38bdf8',
+              desc: 'Query any address or intersection to cross-reference nearby ALPR/enforcement sensors, hidden police search logs, MuckRock FOIAs, and CourtListener dockets — and draft Brady/subpoena discovery memos.',
+              cta: 'Open Evidence Lookup →',
+              path: '/evidence',
+            },
+            {
+              icon: '🛡️ 4-Layer Commuter Lockdown',
+              color: '#4ade80',
+              desc: 'Defense-in-depth guide pairing optical camera routing with Faraday RF isolation, commercial data-broker opt-outs, and zero-history navigation.',
+              cta: 'Open Lockdown Guide →',
+              path: '/lockdown',
+            },
+          ].map(tool => (
+            <View key={tool.icon} style={[styles.stateCard, { borderLeftColor: tool.color }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.stateIcon, { color: tool.color, marginBottom: 4 }]}>{tool.icon}</Text>
+                <Text style={[styles.stateDesc, { marginBottom: 8 }]}>{tool.desc}</Text>
+                <TouchableOpacity onPress={() => navigate(tool.path)}>
+                  <Text style={[styles.link, { color: tool.color, fontWeight: '600', fontSize: 13 }]}>{tool.cta}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ))}
+        </View>
+
         {/* Who it's for */}
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>Who it's for</Text>
@@ -152,6 +202,8 @@ export function AboutPage({ navigate }: Props) {
             ['🔒 Privacy-conscious drivers', 'Exercising the right to travel without mass surveillance logging every movement'],
             ['⚠️ Domestic violence survivors', 'Abusers with law enforcement contacts or data broker access can track movements through ALPR systems — avoidance routing is a safety tool'],
             ['📰 Journalists & whistleblowers', 'Professionals who need to meet sources without leaving a commercially available trail'],
+            ['⚖️ Defense counsel & cited drivers', 'Audit arrest or citation intersections for nearby sensors, calibration records, hidden search logs, CourtListener dockets, and Brady/ticket-contest packets'],
+            ['🏛️ Researchers & civic organizers', 'Verify local agency sharing networks, CA SB 34 / retention-cap violations, retail tracking grids, and vendor contracts with ready-to-file FOIA drafts'],
             ['✊ Activists & organizers', 'People vulnerable to targeted tracking during protests, political organizing, or visits to reproductive health clinics'],
           ].map(([icon, desc]) => (
             <View key={icon as string} style={styles.personCard}>
@@ -178,6 +230,7 @@ export function AboutPage({ navigate }: Props) {
             ['FastAPI + Python', 'REST API and routing logic'],
             ['Valhalla', 'Open-source routing engine (Linux Foundation)'],
             ['PostGIS + Supabase', 'Spatial camera database'],
+            ['Civic & FOIA ETL', 'Weekly syncs from OpenStreetMap (ODbL), municipal speed/RTOR datasets, Eyes on Flock (CC BY-SA 4.0), MuckRock, CourtListener & USAspending'],
             ['React Native + Expo', 'Cross-platform mobile and web app'],
             ['MapLibre GL', 'Open-source map rendering'],
           ].map(([tech, desc]) => (
@@ -275,6 +328,14 @@ export function AboutPage({ navigate }: Props) {
           <Text style={styles.footerText}>Fourth Route is a free, open-source public interest project.</Text>
           <Text style={styles.footerText}>AGPL-3.0 License · Camera data: OpenStreetMap (ODbL) + public records</Text>
           <View style={styles.footerLinks}>
+            <TouchableOpacity onPress={() => navigate('/portals')}>
+              <Text style={[styles.footerLink, { color: '#60a5fa' }]}>📊 Portals</Text>
+            </TouchableOpacity>
+            <Text style={styles.footerDot}>·</Text>
+            <TouchableOpacity onPress={() => navigate('/evidence')}>
+              <Text style={[styles.footerLink, { color: '#38bdf8' }]}>🔍 Evidence</Text>
+            </TouchableOpacity>
+            <Text style={styles.footerDot}>·</Text>
             <TouchableOpacity onPress={() => navigate('/lockdown')}>
               <Text style={[styles.footerLink, { color: '#4ade80' }]}>🛡️ Lockdown</Text>
             </TouchableOpacity>
@@ -314,7 +375,7 @@ const styles = StyleSheet.create({
   nav: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#1e1e3a', backgroundColor: '#0d0d1edd' },
   navBack: {},
   navBackText: { color: '#E8C97A', fontSize: 14, fontWeight: '600' },
-  navLinks: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  navLinks: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' },
   navLink: { color: '#666', fontSize: 12 },
   navDot: { color: '#333', fontSize: 12 },
 
@@ -371,7 +432,7 @@ const styles = StyleSheet.create({
 
   footer: { marginTop: 48, paddingTop: 24, borderTopWidth: 1, borderTopColor: '#1e1e3a', alignItems: 'center', gap: 8 },
   footerText: { color: '#444', fontSize: 12, textAlign: 'center' },
-  footerLinks: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+  footerLinks: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap', justifyContent: 'center' },
   footerLink: { color: '#555', fontSize: 12 },
   footerDot: { color: '#333', fontSize: 12 },
 });
