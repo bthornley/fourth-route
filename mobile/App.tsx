@@ -27,7 +27,7 @@ function useNavigator() {
   );
   const navigate = useCallback((to: string) => {
     window.history.pushState(null, '', to);
-    setPath(to);
+    setPath(to.split('?')[0].split('#')[0] || '/');
     try {
       track('navigation', { page: to });
     } catch {}
