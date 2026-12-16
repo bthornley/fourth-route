@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { ScrollView, View, Text, TouchableOpacity, StyleSheet, Linking } from 'react-native';
 import { PARTNERS, PARTNER_PROMO_CODE } from '../config/partners';
 
@@ -57,9 +57,23 @@ export function AboutPage({ navigate }: Props) {
           <Text style={styles.heroTitle}>Fourth Route</Text>
           <Text style={styles.heroTagline}>Navigate within your 4th Amendment rights</Text>
           <Text style={styles.heroSub}>158,000+ cameras mapped · 50-state privacy routing, police & retail audits, evidence discovery, and FOIA tools</Text>
-          <TouchableOpacity style={styles.heroBtn} onPress={() => navigate('/')}>
-            <Text style={styles.heroBtnText}>Open the map →</Text>
-          </TouchableOpacity>
+          <View style={styles.heroBtnRow}>
+            <TouchableOpacity style={styles.heroBtn} onPress={() => navigate('/')}>
+              <Text style={styles.heroBtnText}>Open the map →</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.heroBtn, { backgroundColor: '#13132b', borderWidth: 1, borderColor: '#60a5fa' }]}
+              onPress={() => navigate('/portals')}
+            >
+              <Text style={[styles.heroBtnText, { color: '#60a5fa' }]}>📊 Portals & Audits</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.heroBtn, { backgroundColor: '#13132b', borderWidth: 1, borderColor: '#38bdf8' }]}
+              onPress={() => navigate('/evidence')}
+            >
+              <Text style={[styles.heroBtnText, { color: '#38bdf8' }]}>🔍 Evidence Lookup</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <View style={styles.divider} />
@@ -79,26 +93,27 @@ export function AboutPage({ navigate }: Props) {
           </Text>
         </View>
 
-        {/* Why these states */}
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Why these states</Text>
-          <Text style={styles.sectionTitle}>We prioritize places that are fighting back</Text>
-          <Text style={styles.body}>
-            Fourth Route deliberately expands to states where residents, legislatures, and local governments are actively pushing back against mass ALPR surveillance — making our tool most relevant where the political moment is live.
-          </Text>
-          {[
-            ['🎰 Nevada', '650+ cameras mapped across Las Vegas, Clark County, and Reno. Real-time camera avoidance routing live for Vegas and CA-NV cross-state corridors.'],
-            ['🌵 Arizona', '2,700+ cameras mapped statewide across Phoenix metro, Scottsdale, Mesa, Tempe, and Tucson where municipal Flock networks are under heightened community scrutiny.'],
-            ['⚖️ Washington', 'Passed SB 6002 requiring a court-issued probable cause warrant for law enforcement to access ALPR data held by private vendors — the strongest ALPR privacy law in the country.'],
-            ['🏛️ Oregon', 'State law gives residents the right to sue ALPR vendors directly and limits data retention to 30 days. Lawmakers are considering a full ban.'],
-            ['🤠 Texas', '14+ cities and counties have canceled Flock Safety contracts and shut off 900+ cameras after the state blocked ALPR funding. Includes Plano, Kendall County, and others.'],
-            ['🌅 California', '16,200 cameras mapped statewide — the original dataset and densest ALPR network in the US, with documented use for immigration enforcement and protest tracking.'],
-          ].map(([icon, desc]) => (
-            <View key={icon as string} style={styles.stateCard}>
-              <Text style={styles.stateIcon}>{icon}</Text>
-              <Text style={styles.stateDesc}>{desc}</Text>
+        {/* Nationwide Coverage Proof */}
+        <View style={styles.exampleCard}>
+          <Text style={styles.exampleLabel}>Live Nationwide Database & Portal Coverage</Text>
+          <View style={[styles.exampleRow, { marginBottom: 4, flexWrap: 'wrap', gap: 12 }]}>
+            <View style={styles.exampleStat}>
+              <Text style={[styles.exampleNum, { color: '#E8C97A' }]}>158k+</Text>
+              <Text style={styles.exampleDesc}>ALPR, speed & RTOR sensors</Text>
             </View>
-          ))}
+            <View style={styles.exampleStat}>
+              <Text style={[styles.exampleNum, { color: '#4ade80' }]}>50 + D.C.</Text>
+              <Text style={styles.exampleDesc}>live privacy routing</Text>
+            </View>
+            <View style={styles.exampleStat}>
+              <Text style={[styles.exampleNum, { color: '#60a5fa' }]}>1,528</Text>
+              <Text style={styles.exampleDesc}>police portals audited</Text>
+            </View>
+            <View style={styles.exampleStat}>
+              <Text style={[styles.exampleNum, { color: '#f87171' }]}>807</Text>
+              <Text style={styles.exampleDesc}>hiding search logs</Text>
+            </View>
+          </View>
         </View>
 
         {/* Concrete example */}
@@ -197,7 +212,7 @@ export function AboutPage({ navigate }: Props) {
         {/* Who it's for */}
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>Who it's for</Text>
-          <Text style={styles.sectionTitle}>Anyone who drives on public roads</Text>
+          <Text style={styles.sectionTitle}>Drivers, legal defense & civic accountability</Text>
           {[
             ['🔒 Privacy-conscious drivers', 'Exercising the right to travel without mass surveillance logging every movement'],
             ['⚠️ Domestic violence survivors', 'Abusers with law enforcement contacts or data broker access can track movements through ALPR systems — avoidance routing is a safety tool'],
@@ -218,7 +233,7 @@ export function AboutPage({ navigate }: Props) {
           <Text style={styles.sectionLabel}>Open source</Text>
           <Text style={styles.sectionTitle}>Every line of code is public</Text>
           <Text style={styles.body}>
-            Fourth Route is released under the <Text style={styles.highlight}>GNU Affero General Public License v3 (AGPL-3.0)</Text>. The full codebase — API, routing engine configuration, mobile app, camera ETL pipeline — is published at{' '}
+            Fourth Route is released under the <Text style={styles.highlight}>GNU Affero General Public License v3 (AGPL-3.0)</Text>. The full codebase — API, routing engine configuration, mobile/web app, and camera, enforcement, FOIA, and court-docket ETL pipelines — is published at{' '}
             <Text style={styles.link} onPress={() => Linking.openURL('https://github.com/bthornley/fourth-route')}>
               github.com/bthornley/fourth-route
             </Text>.
@@ -258,33 +273,30 @@ export function AboutPage({ navigate }: Props) {
             </View>
           ))}
           <Text style={[styles.body, { marginTop: 12 }]}>
-            Vercel Analytics collects aggregate page view counts — no individual user data. Address searches are proxied server-side to protect your IP.{' '}
+            Address searches, <Text style={styles.code}>/evidence</Text> intersection lookups, and <Text style={styles.code}>/portals</Text> FOIA or packet generation are never logged or tied to user identities. Vercel Analytics collects aggregate page view counts only —{' '}
             <Text style={styles.link} onPress={() => navigate('/privacy')}>Full privacy policy →</Text>
+          </Text>
+          <Text style={styles.body}>
+            All FOIA templates, ticket-contest packets, and discovery memos are informational drafts only and do not constitute legal advice —{' '}
+            <Text style={styles.link} onPress={() => navigate('/terms')}>Terms of Service →</Text>
           </Text>
         </View>
 
         {/* 4-Layer Commuter Lockdown Toolkit */}
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>Defense-in-Depth</Text>
-          <Text style={styles.sectionTitle}>The 4-Layer Commuter Privacy Lockdown</Text>
-          <Text style={styles.body}>
-            Bypassing optical license plate cameras is Layer 01. To protect your commute against roadside cellular IMSI catchers, Bluetooth/Wi-Fi MAC sniffers, and commercial data brokers that tie plate scans to your home address, we maintain a complete{' '}
-            <Text style={styles.link} onPress={() => navigate('/lockdown')}>
-              4-Layer Commuter Lockdown Guide →
-            </Text>
-          </Text>
-          {[
-            ['🛡️ Layer 01 · Fourth Route', 'Free, open-source avoidance routing across 158,000+ ALPR, speed & red-light cameras, 1,528 police transparency portals, and discovery/FOIA self-help tools.'],
-            ['📵 Layer 02 · SLNT® (@goslnt)', `The analog off switch: patented Silent Pocket® Faraday sleeves blocking Cellular, Wi-Fi, Bluetooth, GPS & RFID so your device only connects when you choose (${PARTNERS.slnt.offerBadge}).`],
-            ['🧹 Layer 03 · Data Broker Opt-Out Hygiene', 'Sever the license-plate-to-home-address lookup chain across LexisNexis and commercial people-search brokers using direct CCPA/state privacy opt-outs.'],
-            ['📋 Layer 04 · Ephemeral Turn-by-Turn', 'Use Fourth Route\u2019s built-in Turn-by-Turn step list or offline open-source maps so Big Tech navigation apps never log your route history.'],
-          ].map(([icon, desc]) => (
-            <View key={icon as string} style={styles.stateCard}>
-              <Text style={styles.stateIcon}>{icon}</Text>
-              <Text style={styles.stateDesc}>{desc}</Text>
+          <Text style={styles.sectionTitle}>Go beyond optical camera avoidance</Text>
+          <View style={[styles.stateCard, { borderLeftColor: '#4ade80', marginBottom: 14 }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.stateIcon, { color: '#4ade80', marginBottom: 6 }]}>
+                🛡️ The 4-Layer Commuter Privacy Lockdown
+              </Text>
+              <Text style={styles.stateDesc}>
+                Bypassing cameras is Layer 01. Our dedicated Lockdown Guide walks through Faraday RF shielding (SLNT®, {PARTNERS.slnt.offerBadge}) to block cellular/Wi-Fi/Bluetooth tracking, commercial data-broker opt-outs, and zero-history turn-by-turn navigation.
+              </Text>
             </View>
-          ))}
-          <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap', marginTop: 8 }}>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
             <TouchableOpacity
               style={[styles.heroBtn, { backgroundColor: '#4ade80' }]}
               onPress={() => navigate('/lockdown')}
@@ -326,7 +338,7 @@ export function AboutPage({ navigate }: Props) {
         {/* Footer */}
         <View style={styles.footer}>
           <Text style={styles.footerText}>Fourth Route is a free, open-source public interest project.</Text>
-          <Text style={styles.footerText}>AGPL-3.0 License · Camera data: OpenStreetMap (ODbL) + public records</Text>
+          <Text style={styles.footerText}>AGPL-3.0 License · Data: OpenStreetMap (ODbL), Eyes on Flock (CC BY-SA 4.0), MuckRock, CourtListener & public records</Text>
           <View style={styles.footerLinks}>
             <TouchableOpacity onPress={() => navigate('/portals')}>
               <Text style={[styles.footerLink, { color: '#60a5fa' }]}>📊 Portals</Text>
@@ -376,8 +388,8 @@ const styles = StyleSheet.create({
   navBack: {},
   navBackText: { color: '#E8C97A', fontSize: 14, fontWeight: '600' },
   navLinks: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' },
-  navLink: { color: '#666', fontSize: 12 },
-  navDot: { color: '#333', fontSize: 12 },
+  navLink: { color: '#94a3b8', fontSize: 12 },
+  navDot: { color: '#475569', fontSize: 12 },
 
   scroll: { flex: 1 },
   content: { maxWidth: 720, alignSelf: 'center', width: '100%', paddingHorizontal: 24, paddingBottom: 60 },
@@ -385,54 +397,55 @@ const styles = StyleSheet.create({
   hero: { alignItems: 'center', paddingTop: 64, paddingBottom: 48 },
   heroEmoji: { fontSize: 48, marginBottom: 12 },
   heroTitle: { color: '#fff', fontSize: 36, fontWeight: '800', letterSpacing: 0.5, marginBottom: 10, textAlign: 'center' },
-  heroTagline: { color: '#E8C97A', fontSize: 16, fontWeight: '500', textAlign: 'center', marginBottom: 28, lineHeight: 24 },
-  heroBtn: { backgroundColor: '#E8C97A', paddingHorizontal: 28, paddingVertical: 12, borderRadius: 24 },
-  heroBtnText: { color: '#0d0d1e', fontSize: 15, fontWeight: '700' },
-  heroSub: { color: '#666', fontSize: 13, textAlign: 'center', marginBottom: 24 },
+  heroTagline: { color: '#E8C97A', fontSize: 16, fontWeight: '500', textAlign: 'center', marginBottom: 14, lineHeight: 24 },
+  heroBtnRow: { flexDirection: 'row', gap: 10, flexWrap: 'wrap', justifyContent: 'center' },
+  heroBtn: { backgroundColor: '#E8C97A', paddingHorizontal: 22, paddingVertical: 11, borderRadius: 24 },
+  heroBtnText: { color: '#0d0d1e', fontSize: 14, fontWeight: '700' },
+  heroSub: { color: '#94a3b8', fontSize: 13.5, textAlign: 'center', marginBottom: 24, lineHeight: 20 },
 
   divider: { height: 1, backgroundColor: '#1e1e3a', marginVertical: 8 },
 
   section: { marginVertical: 32 },
   sectionLabel: { color: '#E8C97A', fontSize: 11, fontWeight: '700', letterSpacing: 1.5, textTransform: 'uppercase', marginBottom: 8 },
   sectionTitle: { color: '#fff', fontSize: 22, fontWeight: '700', marginBottom: 16, lineHeight: 30 },
-  body: { color: '#aaa', fontSize: 15, lineHeight: 24, marginBottom: 12 },
+  body: { color: '#cbd5e1', fontSize: 15, lineHeight: 24, marginBottom: 12 },
   highlight: { color: '#fff', fontWeight: '600' },
   code: { color: '#7dd3fc', fontFamily: 'monospace' },
   link: { color: '#E8C97A', textDecorationLine: 'underline' },
 
   exampleCard: { backgroundColor: '#111127', borderWidth: 1, borderColor: '#2a2a4a', borderRadius: 16, padding: 24, marginVertical: 8 },
-  exampleLabel: { color: '#555', fontSize: 11, textTransform: 'uppercase', letterSpacing: 1.2, marginBottom: 6 },
+  exampleLabel: { color: '#94a3b8', fontSize: 11, textTransform: 'uppercase', letterSpacing: 1.2, marginBottom: 8 },
   exampleRoute: { color: '#fff', fontSize: 16, fontWeight: '700', marginBottom: 20 },
   exampleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', marginBottom: 16 },
-  exampleStat: { alignItems: 'center', flex: 1 },
+  exampleStat: { alignItems: 'center', flex: 1, minWidth: 110 },
   exampleNum: { color: '#fff', fontSize: 28, fontWeight: '800' },
-  exampleDesc: { color: '#555', fontSize: 11, textAlign: 'center', marginTop: 4 },
+  exampleDesc: { color: '#94a3b8', fontSize: 11.5, textAlign: 'center', marginTop: 4 },
   exampleArrow: { paddingHorizontal: 4 },
-  exampleArrowText: { color: '#333', fontSize: 20 },
-  exampleFootnote: { color: '#555', fontSize: 12, textAlign: 'center', lineHeight: 18 },
+  exampleArrowText: { color: '#64748b', fontSize: 20 },
+  exampleFootnote: { color: '#94a3b8', fontSize: 12, textAlign: 'center', lineHeight: 18 },
 
   bullet: { backgroundColor: '#111127', borderLeftWidth: 2, borderLeftColor: '#E8C97A', paddingLeft: 14, paddingVertical: 10, marginBottom: 10, borderRadius: 4 },
   bulletLabel: { color: '#fff', fontSize: 14, fontWeight: '600', marginBottom: 2 },
-  bulletDesc: { color: '#888', fontSize: 13 },
+  bulletDesc: { color: '#94a3b8', fontSize: 13 },
 
   personCard: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 14, backgroundColor: '#111127', borderRadius: 12, padding: 14, gap: 12 },
   personIcon: { fontSize: 22, marginTop: 1 },
-  personDesc: { color: '#aaa', fontSize: 14, lineHeight: 20, flex: 1 },
+  personDesc: { color: '#cbd5e1', fontSize: 14, lineHeight: 20, flex: 1 },
   stateCard:  { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 12, backgroundColor: '#111127', borderRadius: 12, padding: 14, gap: 12, borderLeftWidth: 3, borderLeftColor: '#E8C97A' },
   stateIcon:  { color: '#E8C97A', fontSize: 14, fontWeight: '700', minWidth: 90 },
-  stateDesc:  { color: '#aaa', fontSize: 13, lineHeight: 20, flex: 1 },
+  stateDesc:  { color: '#cbd5e1', fontSize: 13.5, lineHeight: 20, flex: 1 },
 
   techRow: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#1e1e3a', paddingVertical: 10, gap: 12 },
-  techName: { color: '#7dd3fc', fontSize: 13, fontWeight: '600', width: 160 },
-  techDesc: { color: '#666', fontSize: 13, flex: 1 },
+  techName: { color: '#7dd3fc', fontSize: 13, fontWeight: '600', width: 150 },
+  techDesc: { color: '#94a3b8', fontSize: 13, flex: 1, lineHeight: 19 },
 
   checkRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8, gap: 10 },
   checkMark: { color: '#4ade80', fontSize: 15, fontWeight: '700' },
-  checkText: { color: '#aaa', fontSize: 14 },
+  checkText: { color: '#cbd5e1', fontSize: 14 },
 
   footer: { marginTop: 48, paddingTop: 24, borderTopWidth: 1, borderTopColor: '#1e1e3a', alignItems: 'center', gap: 8 },
-  footerText: { color: '#444', fontSize: 12, textAlign: 'center' },
+  footerText: { color: '#64748b', fontSize: 12, textAlign: 'center', lineHeight: 18 },
   footerLinks: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap', justifyContent: 'center' },
-  footerLink: { color: '#555', fontSize: 12 },
-  footerDot: { color: '#333', fontSize: 12 },
+  footerLink: { color: '#94a3b8', fontSize: 12 },
+  footerDot: { color: '#475569', fontSize: 12 },
 });
