@@ -93,14 +93,25 @@ function buildRouteShellHtml(baseHtml, routePath, meta) {
 
 function renderStaticPage({ title, description, canonicalPath, jsonLd, bodyHtml, activeNav }) {
   const canonicalUrl = `${SITE}${canonicalPath}`;
-  const navLinks = [
+  const primaryLinks = [
     { href: '/portals', label: '📊 Portals', color: '#60a5fa', key: 'portals' },
     { href: '/portals?tab=compliance', label: '🚨 SB 34', color: '#fca5a5', key: 'sb34' },
     { href: '/evidence', label: '🔍 Evidence', color: '#c084fc', key: 'evidence' },
     { href: '/lockdown', label: '🛡️ Lockdown', color: '#4ade80', key: 'lockdown' },
-    { href: '/agencies', label: '🏛️ Directory', color: '#E8C97A', key: 'agencies' },
-    { href: '/guides', label: '⚖️ Guides', color: '#38bdf8', key: 'guides' },
   ];
+  const secondaryLinks = [
+    { href: '/agencies', label: 'Directory', key: 'agencies' },
+    { href: '/guides', label: 'Guides', key: 'guides' },
+    { href: '/about', label: 'About', key: 'about' },
+    { href: '/privacy', label: 'Privacy', key: 'privacy' },
+    { href: '/terms', label: 'Terms', key: 'terms' },
+    { href: '/contact', label: 'Contact', key: 'contact' },
+  ];
+  const externalLinks = [
+    { href: 'https://instagram.com/fourthroute', label: '📷 @fourthroute ↗' },
+    { href: 'https://github.com/bthornley/fourth-route', label: 'GitHub ↗' },
+  ];
+  const secondaryActive = secondaryLinks.find(s => s.key === activeNav);
   const ldScripts = (Array.isArray(jsonLd) ? jsonLd : [jsonLd])
     .filter(Boolean)
     .map(item => `<script type="application/ld+json">${safeJsonLd(item)}</script>`)
@@ -136,19 +147,73 @@ function renderStaticPage({ title, description, canonicalPath, jsonLd, bodyHtml,
     }
     a { color: #60a5fa; text-decoration: none; }
     a:hover { text-decoration: underline; }
-    .topbar {
+    .topbar-wrap {
       position: sticky; top: 0; z-index: 20;
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 10px 16px; border-bottom: 1px solid #1e293b; background: #0e0f22ee; backdrop-filter: blur(8px);
+      border-bottom: 1px solid #1e293b; background: #0e0f22; width: 100%;
+    }
+    .topbar-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 16px; gap: 12px;
     }
     .map-btn {
+      display: inline-flex; align-items: center; min-height: 32px;
       padding: 6px 12px; border-radius: 999px; border: 1px solid #E8C97A66;
       background: #E8C97A14; color: #E8C97A; font-weight: 700; font-size: 13px;
+      white-space: nowrap;
     }
-    .nav-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .map-btn:hover { text-decoration: none; background: #E8C97A22; }
+    .desktop-nav {
+      display: flex; align-items: center; justify-content: flex-end;
+      flex: 1; flex-wrap: wrap; gap: 8px;
+    }
+    .nav-group { display: flex; align-items: center; gap: 6px; }
+    .nav-divider { width: 1px; height: 18px; background: #262848; margin: 0 2px; }
     .pill {
+      display: inline-flex; align-items: center; min-height: 30px;
       padding: 6px 10px; border-radius: 999px; border: 1px solid #262848;
-      background: #13142a; font-size: 12.5px; font-weight: 700;
+      background: #13142a; font-size: 12.5px; font-weight: 700; white-space: nowrap;
+    }
+    .pill:hover { text-decoration: none; filter: brightness(1.1); }
+    .sec-link {
+      display: inline-flex; align-items: center; min-height: 30px;
+      padding: 6px 8px; border-radius: 8px; color: #94a3b8;
+      font-size: 12.5px; font-weight: 600; white-space: nowrap; border: 1px solid transparent;
+    }
+    .sec-link:hover { color: #e2e8f0; text-decoration: none; }
+    .sec-link.active {
+      background: #E8C97A18; border-color: #E8C97A66; color: #E8C97A; font-weight: 700;
+    }
+    .menu-btn {
+      display: none; align-items: center; min-height: 32px;
+      padding: 6px 12px; border-radius: 999px; border: 1px solid #262848;
+      background: #13142a; color: #cbd5e1; font-size: 12.5px; font-weight: 700; cursor: pointer;
+    }
+    .menu-btn.active { border-color: #E8C97A66; background: #E8C97A14; color: #E8C97A; }
+    .mobile-strip {
+      display: none; overflow-x: auto; gap: 8px; padding: 0 16px 10px;
+      -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    }
+    .mobile-strip::-webkit-scrollbar { display: none; }
+    .mobile-pill {
+      display: inline-flex; align-items: center; min-height: 34px;
+      padding: 7px 12px; border-radius: 999px; border: 1px solid #262848;
+      background: #13142a; font-size: 12.5px; font-weight: 700; white-space: nowrap; flex-shrink: 0;
+    }
+    .mobile-drawer {
+      display: none; flex-wrap: wrap; gap: 8px;
+      padding: 4px 16px 12px; border-top: 1px solid #1e293b; background: #0b0c1b;
+    }
+    .mobile-drawer.open { display: flex; }
+    .drawer-item {
+      display: inline-flex; align-items: center; min-height: 34px;
+      padding: 8px 12px; border-radius: 10px; border: 1px solid #262848;
+      background: #13142a; color: #cbd5e1; font-size: 13px; font-weight: 600;
+    }
+    .drawer-item.active { background: #E8C97A18; border-color: #E8C97A66; color: #E8C97A; font-weight: 700; }
+    @media (max-width: 859px) {
+      .desktop-nav { display: none; }
+      .menu-btn { display: inline-flex; }
+      .mobile-strip { display: flex; }
     }
     .wrap { max-width: 960px; margin: 0 auto; padding: 28px 18px 64px; }
     .crumb { font-size: 12.5px; color: #94a3b8; margin-bottom: 12px; }
@@ -188,17 +253,65 @@ function renderStaticPage({ title, description, canonicalPath, jsonLd, bodyHtml,
   <script defer src="/_vercel/speed-insights/script.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <a class="map-btn" href="/">← Interactive Map</a>
-    <nav class="nav-pills" aria-label="Primary navigation">
-      ${navLinks
+  <header class="topbar-wrap">
+    <div class="topbar-row">
+      <a class="map-btn" href="/">← Map</a>
+      <button id="fr-menu-btn" type="button" class="menu-btn${secondaryActive ? ' active' : ''}" aria-expanded="false">☰ ${secondaryActive ? escapeHtml(secondaryActive.label) : 'More'}</button>
+      <nav class="desktop-nav" aria-label="Primary navigation">
+        <div class="nav-group">
+          ${primaryLinks
+            .map(
+              n =>
+                `<a class="pill" href="${n.href}" style="color:${n.color};${activeNav === n.key ? `border-color:${n.color};background:${n.color}22;` : ''}">${n.label}</a>`
+            )
+            .join('')}
+        </div>
+        <div class="nav-divider"></div>
+        <div class="nav-group">
+          ${secondaryLinks
+            .map(
+              s =>
+                `<a class="sec-link${activeNav === s.key ? ' active' : ''}" href="${s.href}">${s.label}</a>`
+            )
+            .join('')}
+        </div>
+      </nav>
+    </div>
+    <nav class="mobile-strip" aria-label="Tool shortcuts">
+      ${primaryLinks
         .map(
           n =>
-            `<a class="pill" href="${n.href}" style="color:${n.color};${activeNav === n.key ? `border-color:${n.color};background:${n.color}22;` : ''}">${n.label}</a>`
+            `<a class="mobile-pill" href="${n.href}" style="color:${n.color};${activeNav === n.key ? `border-color:${n.color};background:${n.color}24;` : ''}">${n.label}</a>`
+        )
+        .join('')}
+    </nav>
+    <nav id="fr-drawer" class="mobile-drawer" aria-label="Site links">
+      ${secondaryLinks
+        .map(
+          s =>
+            `<a class="drawer-item${activeNav === s.key ? ' active' : ''}" href="${s.href}">${s.label}</a>`
+        )
+        .join('')}
+      ${externalLinks
+        .map(
+          ext =>
+            `<a class="drawer-item" href="${ext.href}" target="_blank" rel="noopener">${ext.label}</a>`
         )
         .join('')}
     </nav>
   </header>
+  <script>
+    (function(){
+      var btn=document.getElementById('fr-menu-btn'), drw=document.getElementById('fr-drawer');
+      if(!btn||!drw)return;
+      var idle=${JSON.stringify(secondaryActive ? `☰ ${secondaryActive.label}` : '☰ More')};
+      btn.addEventListener('click',function(){
+        var open=drw.classList.toggle('open');
+        btn.setAttribute('aria-expanded',String(open));
+        btn.textContent=open?'✕ Close':idle;
+      });
+    })();
+  </script>
   <main class="wrap">
     ${bodyHtml}
     <footer class="footer">
