@@ -17,9 +17,11 @@ import {
   EvidenceLookupResponse,
 } from '../services/api';
 import { PageHeader } from '../components/PageHeader';
+import { ProMonitorForm } from '../components/ProMonitorForm';
 import {
   buildEvidenceDiscoveryMemo,
   downloadTextFile,
+  openPrintableCaseExhibit,
 } from '../utils/defensePackets';
 
 interface Props {
@@ -43,6 +45,10 @@ export function EvidencePage({ navigate }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [showMemo, setShowMemo] = useState(false);
   const [copiedMemo, setCopiedMemo] = useState(false);
+  const [showCaseFields, setShowCaseFields] = useState(false);
+  const [caseNumber, setCaseNumber] = useState('');
+  const [clientMatter, setClientMatter] = useState('');
+  const [incidentDate, setIncidentDate] = useState('');
 
   const runLookup = useCallback(async (lat: number, lon: number, rad: number, label: string) => {
     setLoading(true);
@@ -106,9 +112,12 @@ export function EvidencePage({ navigate }: Props) {
     }
   };
 
-  const memoText = data
-    ? buildEvidenceDiscoveryMemo({
+  const memoPayload = data
+    ? {
         label: activeLabel,
+        caseNumber: caseNumber.trim() || undefined,
+        clientMatter: clientMatter.trim() || undefined,
+        incidentDate: incidentDate.trim() || undefined,
         lat: data.lat,
         lon: data.lon,
         radius_m: data.radius_m,
@@ -118,8 +127,10 @@ export function EvidencePage({ navigate }: Props) {
         court_cases: data.court_cases,
         incidents: data.incidents,
         foia_requests: data.foia_requests,
-      })
-    : '';
+      }
+    : null;
+
+  const memoText = memoPayload ? buildEvidenceDiscoveryMemo(memoPayload) : '';
 
   return (
     <View style={styles.root}>
@@ -211,6 +222,26 @@ export function EvidencePage({ navigate }: Props) {
               </View>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 <TouchableOpacity
+                  style={[styles.memoBtn, showCaseFields && { borderColor: '#E8C97A', backgroundColor: '#E8C97A18' }]}
+                  onPress={() => setShowCaseFields(v => !v)}
+                >
+                  <Text style={[styles.memoBtnText, showCaseFields && { color: '#E8C97A' }]}>
+                    {showCaseFields ? '▲ Hide Case Info' : '📁 Case / Citation #'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.memoBtn, { backgroundColor: '#1d4ed8', borderColor: '#3b82f6' }]}
+                  onPress={() => {
+                    if (!memoPayload) return;
+                    openPrintableCaseExhibit(memoPayload);
+                    try {
+                      track('case_exhibit_printed', { radius_m: data.radius_m, cameras: data.summary.total_cameras });
+                    } catch {}
+                  }}
+                >
+                  <Text style={styles.memoBtnText}>🖨️ Print / PDF Exhibit</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
                   style={[styles.memoBtn, { backgroundColor: '#4c1d95', borderColor: '#8b5cf6' }]}
                   onPress={() => setShowMemo(v => !v)}
                 >
@@ -226,6 +257,35 @@ export function EvidencePage({ navigate }: Props) {
                 </TouchableOpacity>
               </View>
             </View>
+
+            {showCaseFields && (
+              <View style={styles.memoBox}>
+                <Text style={styles.sectionTitle}>OPTIONAL CASE METADATA (ADDED TO PDF EXHIBIT &amp; .TXT MEMO)</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <TextInput
+                    style={[styles.input, { minWidth: 180, flex: 1 }]}
+                    placeholder="Case or Citation # (e.g. CR-2026-0412)"
+                    placeholderTextColor="#64748b"
+                    value={caseNumber}
+                    onChangeText={setCaseNumber}
+                  />
+                  <TextInput
+                    style={[styles.input, { minWidth: 180, flex: 1 }]}
+                    placeholder="Incident Date / Time (e.g. Nov 12, 2026 14:20)"
+                    placeholderTextColor="#64748b"
+                    value={incidentDate}
+                    onChangeText={setIncidentDate}
+                  />
+                  <TextInput
+                    style={[styles.input, { minWidth: 160, flex: 1 }]}
+                    placeholder="Client / Matter ID (optional)"
+                    placeholderTextColor="#64748b"
+                    value={clientMatter}
+                    onChangeText={setClientMatter}
+                  />
+                </View>
+              </View>
+            )}
 
             {showMemo && (
               <View style={styles.memoBox}>
@@ -268,6 +328,15 @@ export function EvidencePage({ navigate }: Props) {
                 <Text style={styles.kpiLabel}>Court Dockets / MuckRock FOIAs</Text>
               </View>
             </View>
+
+            <ProMonitorForm
+              requestKind="corridor_alert"
+              targetLabel={activeLabel || `${data.lat.toFixed(5)}, ${data.lon.toFixed(5)}`}
+              lat={data.lat}
+              lon={data.lon}
+              radiusM={data.radius_m}
+              incidentDate={incidentDate.trim() || undefined}
+            />
 
             {data.agencies.length > 0 && (
               <View style={{ gap: 8 }}>

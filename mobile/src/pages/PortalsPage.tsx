@@ -32,6 +32,7 @@ import {
   RetailFeedResponse,
 } from '../services/api';
 import { PageHeader } from '../components/PageHeader';
+import { ProMonitorForm } from '../components/ProMonitorForm';
 import { classifySharingPartners } from '../utils/networkIntelligence';
 import {
   STATE_RECORDS_LAWS,
@@ -1888,6 +1889,21 @@ export function PortalsPage({ navigate, navSearch }: Props) {
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.modalSecondaryBtn}
+                    onPress={() => {
+                      const slug = detail.slug;
+                      setSelectedSlug('');
+                      navigate('/evidence');
+                      try {
+                        track('portal_modal_evidence_click', { slug });
+                      } catch {}
+                    }}
+                  >
+                    <Text style={[styles.modalSecondaryBtnText, { color: '#c084fc' }]}>
+                      ⚖️ Lookup &amp; Case Exhibit →
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.modalSecondaryBtn}
                     onPress={() => copyShareUrl(`modal-${detail.slug}`, detail.slug)}
                   >
                     <Text style={styles.modalSecondaryBtnText}>
@@ -1895,6 +1911,14 @@ export function PortalsPage({ navigate, navSearch }: Props) {
                     </Text>
                   </TouchableOpacity>
                 </View>
+
+                <ProMonitorForm
+                  requestKind="agency_alert"
+                  targetSlug={detail.slug}
+                  targetLabel={detail.agency_name}
+                  heading={`🔔 Monitor ${detail.agency_name} Policy & Sharing Changes`}
+                  subheading="Get notified when retention limits, public search audit visibility, or outside partner agencies change — or join the Historical Snapshot / Pro beta."
+                />
 
                 {showFoiaDraft && (
                   <View style={[styles.policyBox, { borderColor: '#4ade8066', gap: 8 }]}>
@@ -2129,6 +2153,26 @@ export function PortalsPage({ navigate, navSearch }: Props) {
                     </View>
                   );
                 })()}
+
+                {/* Recorded Portal Disclosure History */}
+                {detail.history && detail.history.length > 0 && (
+                  <View style={[styles.policyBox, { borderColor: '#38bdf855', gap: 6 }]}>
+                    <Text style={[styles.sectionMiniTitle, { color: '#38bdf8', marginBottom: 0 }]}>
+                      🕒 RECORDED PORTAL SNAPSHOT ARCHIVE ({detail.history.length})
+                    </Text>
+                    <Text style={[styles.policyText, { color: '#94a3b8', fontSize: 11.5 }]}>
+                      Dated disclosures archived for historical incident / arrest verification:
+                    </Text>
+                    {detail.history.slice(0, 6).map((snap, idx) => (
+                      <Text key={`${snap.snapshot_date}-${idx}`} style={styles.policyText}>
+                        • {String(snap.snapshot_date).slice(0, 10)}: {snap.total_cameras ?? '—'} cam ·{' '}
+                        {snap.data_retention ? `${snap.data_retention}d retention` : 'retention undisclosed'} ·{' '}
+                        {snap.organization_count ?? '—'} partners · Search logs{' '}
+                        {snap.public_search_audit ? 'Published' : 'HIDDEN'}
+                      </Text>
+                    ))}
+                  </View>
+                )}
 
                 {/* Prohibited Uses */}
                 {!!detail.prohibited_uses && (

@@ -169,7 +169,13 @@ export function buildRetailOptOutText(brand: {
   ]);
 }
 
-export function buildEvidenceDiscoveryMemo(data: {
+export interface EvidenceCaseMeta {
+  caseNumber?: string;
+  clientMatter?: string;
+  incidentDate?: string;
+}
+
+export interface EvidenceMemoInput extends EvidenceCaseMeta {
   label?: string;
   lat: number;
   lon: number;
@@ -180,11 +186,16 @@ export function buildEvidenceDiscoveryMemo(data: {
   court_cases: Array<Record<string, any>>;
   incidents: Array<Record<string, any>>;
   foia_requests: Array<Record<string, any>>;
-}): string {
+}
+
+export function buildEvidenceDiscoveryMemo(data: EvidenceMemoInput): string {
   const s = data.summary || {};
   const lines = [
     `SURVEILLANCE & AUTOMATED CAMERA DISCOVERY MEMO`,
-    `Location Queried: ${data.label || `${data.lat.toFixed(5)}, ${data.lon.toFixed(5)}`} (Radius: ${data.radius_m}m)`,
+    data.caseNumber ? `Case / Citation Reference: ${data.caseNumber}` : null,
+    data.clientMatter ? `Client / Matter ID: ${data.clientMatter}` : null,
+    data.incidentDate ? `Incident Date / Time: ${data.incidentDate}` : null,
+    `Location Queried: ${data.label || `${data.lat.toFixed(5)}, ${data.lon.toFixed(5)}`} (Radius: ${data.radius_m}m / ${Math.round(data.radius_m * 3.28084)} ft)`,
     `Generated via Fourth Route Discovery Lookup (fourthroute.org/evidence)`,
     ``,
     `SUMMARY METRICS:`,
@@ -226,6 +237,160 @@ export function buildEvidenceDiscoveryMemo(data: {
     `2. Demand disclosure of whether any investigative lead originated from private/retail ALPR networks (${s.private_foia_exempt_count || 0} nearby) or warrantless cross-jurisdictional queries.`,
   );
   return withInformationalNotice(lines);
+}
+
+function escapeExhibitHtml(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function buildPrintableCaseExhibitHtml(data: EvidenceMemoInput): string {
+  const s = data.summary || {};
+  const generatedAt = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+  const locTitle = data.label || `${data.lat.toFixed(5)}, ${data.lon.toFixed(5)}`;
+
+  const agencyRows = data.agencies.length
+    ? data.agencies
+        .map(
+          a => `<tr>
+            <td><strong>${escapeExhibitHtml(a.agency_name)}</strong> (${escapeExhibitHtml(a.state)})</td>
+            <td>${a.data_retention ? `${escapeExhibitHtml(a.data_retention)} days` : 'Undisclosed'}</td>
+            <td>${a.public_search_audit ? 'Published' : '<strong>HIDDEN</strong>'}</td>
+            <td>${escapeExhibitHtml(a.organization_count ?? 'Unknown')}</td>
+            <td>${a.sb34_out_of_state_count ? `<strong>${a.sb34_out_of_state_count} Out-of-State</strong>` : 'None flagged'}</td>
+          </tr>`,
+        )
+        .join('')
+    : `<tr><td colspan="5">No municipal transparency portal matched directly — inspect private/retail camera owners below via civil subpoena.</td></tr>`;
+
+  const camRows = data.cameras.slice(0, 60).length
+    ? data.cameras
+        .slice(0, 60)
+        .map(
+          (c, idx) => `<tr>
+            <td>${idx + 1}</td>
+            <td>${escapeExhibitHtml(String(c.camera_category || 'alpr').toUpperCase())}</td>
+            <td>${escapeExhibitHtml(c.operator || 'Unknown Operator')}${c.is_private_foia_exempt ? ' <span class="tag">PRIVATE / FOIA-EXEMPT</span>' : ''}</td>
+            <td>${Math.round(c.distance_m || 0)}m (${Math.round((c.distance_m || 0) * 3.28084)} ft)</td>
+            <td>${c.lat != null && c.lon != null ? `${Number(c.lat).toFixed(5)}, ${Number(c.lon).toFixed(5)}` : '—'}</td>
+            <td>${escapeExhibitHtml(c.enforcement_rule || c.notes || '—')}</td>
+          </tr>`,
+        )
+        .join('')
+    : `<tr><td colspan="6">No cameras mapped within ${data.radius_m}m radius.</td></tr>`;
+
+  const legalItems = [
+    ...data.court_cases.slice(0, 6).map(cc => `<li><strong>Docket:</strong> ${escapeExhibitHtml(cc.case_name)} (${escapeExhibitHtml(cc.court || '')} · ${escapeExhibitHtml(cc.date_filed || cc.docket_number || '')}) — ${escapeExhibitHtml(cc.case_url)}</li>`),
+    ...data.incidents.slice(0, 6).map(inc => `<li><strong>Audit/Misuse:</strong> [${escapeExhibitHtml(inc.incident_date)}] ${escapeExhibitHtml(inc.headline)} (${escapeExhibitHtml(inc.source_label)})</li>`),
+    ...data.foia_requests.slice(0, 6).map(f => `<li><strong>MuckRock FOIA [${escapeExhibitHtml(f.status)}]:</strong> ${escapeExhibitHtml(f.title)} — ${escapeExhibitHtml(f.foia_url)}</li>`),
+  ].join('');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Discovery Exhibit — ${escapeExhibitHtml(locTitle)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: Georgia, "Times New Roman", serif; color: #111827; margin: 28px auto; max-width: 860px; padding: 0 20px; line-height: 1.45; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #111827; padding-bottom: 10px; margin-bottom: 16px; font-family: -apple-system, sans-serif; }
+    .disclaimer { background: #fef3c7; border: 1px solid #d97706; color: #78350f; padding: 8px 12px; font-size: 11.5px; font-family: -apple-system, sans-serif; margin-bottom: 16px; }
+    h1 { font-size: 20px; margin: 0 0 6px; text-transform: uppercase; letter-spacing: 0.4px; }
+    h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 0.6px; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; margin: 20px 0 8px; font-family: -apple-system, sans-serif; }
+    .meta { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 18px; font-size: 13px; background: #f8fafc; border: 1px solid #cbd5e1; padding: 12px; margin-bottom: 14px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; font-family: -apple-system, sans-serif; }
+    .kpi { border: 1px solid #cbd5e1; padding: 8px 10px; }
+    .kpi strong { display: block; font-size: 18px; }
+    .kpi span { font-size: 11px; color: #475569; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 14px; font-family: -apple-system, sans-serif; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; }
+    th { background: #f1f5f9; font-size: 11px; text-transform: uppercase; }
+    .tag { display: inline-block; background: #fef3c7; border: 1px solid #f59e0b; font-size: 10px; font-weight: 700; padding: 1px 4px; }
+    .print-btn { padding: 8px 14px; background: #111827; color: #fff; border: none; border-radius: 6px; font-weight: 700; cursor: pointer; font-size: 12.5px; }
+    @media print { .no-print { display: none !important; } body { margin: 12px; } table, tr { page-break-inside: avoid; } }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <h1>Surveillance Sensor &amp; Transparency Discovery Exhibit</h1>
+      <div style="font-size:12px;color:#475569;">Prepared via Fourth Route (fourthroute.org/evidence) · Generated ${escapeExhibitHtml(generatedAt)}</div>
+    </div>
+    <button class="print-btn no-print" onclick="window.print()">Print / Save PDF</button>
+  </div>
+
+  <div class="disclaimer">
+    <strong>INFORMATIONAL DRAFT ONLY — NOT LEGAL ADVICE:</strong> Camera coordinates and portal disclosures come from OpenStreetMap (ODbL), municipal public records, and Eyes on Flock (CC BY-SA 4.0). Counsel or filers must independently verify statutory deadlines, evidentiary foundation, and current portal disclosures under fourthroute.org/terms.
+  </div>
+
+  <div class="meta">
+    <div><strong>Location Queried:</strong> ${escapeExhibitHtml(locTitle)}</div>
+    <div><strong>Search Center &amp; Radius:</strong> (${data.lat.toFixed(5)}, ${data.lon.toFixed(5)}) · ${data.radius_m}m (${Math.round(data.radius_m * 3.28084)} ft)</div>
+    <div><strong>Case / Citation Reference:</strong> ${escapeExhibitHtml(data.caseNumber || '______________________')}</div>
+    <div><strong>Incident Date / Time:</strong> ${escapeExhibitHtml(data.incidentDate || '______________________')}</div>
+    <div><strong>Client / Matter ID:</strong> ${escapeExhibitHtml(data.clientMatter || '______________________')}</div>
+    <div><strong>Data Attribution:</strong> OpenStreetMap (ODbL) · Eyes on Flock (CC BY-SA 4.0)</div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><strong>${s.total_cameras || 0}</strong><span>Mapped Cameras (${s.alpr_count || 0} ALPR · ${s.speed_count || 0} Spd · ${s.red_light_count || 0} RLC)</span></div>
+    <div class="kpi"><strong>${s.private_foia_exempt_count || 0}</strong><span>FOIA-Exempt Retail / Private</span></div>
+    <div class="kpi"><strong>${s.unaudited_portals_count || 0} / ${s.agencies_count || 0}</strong><span>Portals Hiding Search Logs</span></div>
+    <div class="kpi"><strong>${s.lawsuits_count || 0} / ${s.foia_releases_count || 0}</strong><span>Court Dockets / MuckRock FOIAs</span></div>
+  </div>
+
+  <h2>1. Linked Law Enforcement Transparency Disclosures</h2>
+  <table>
+    <thead><tr><th>Agency</th><th>Disclosed Retention</th><th>Public Search Audit</th><th>Shared Partners</th><th>Statutory Flags</th></tr></thead>
+    <tbody>${agencyRows}</tbody>
+  </table>
+
+  <h2>2. Mapped Automated Cameras Within ${data.radius_m}m (${data.cameras.length} Total)</h2>
+  <table>
+    <thead><tr><th>#</th><th>Type</th><th>Operator / Owner</th><th>Distance</th><th>Coordinates</th><th>Notes / Trigger Rule</th></tr></thead>
+    <tbody>${camRows}</tbody>
+  </table>
+
+  ${legalItems ? `<h2>3. Referenced Dockets, Audit Incidents &amp; FOIA Filings</h2><ul style="font-size:12.5px;">${legalItems}</ul>` : ''}
+
+  <h2>4. Preservation &amp; Brady / Subpoena Demand Checklist</h2>
+  <ol style="font-size:12.5px;">
+    <li>Demand immediate preservation and native production (CSV/PDF) of all ALPR hotlist queries, case/reason codes, and third-party external lookups overlapping the incident window and radius above before retention-window purge.</li>
+    <li>Demand disclosure of whether any investigative lead, vehicle match, or BOLO hit originated from private/FOIA-exempt commercial networks or cross-jurisdictional queries.</li>
+    <li>For automated speed or red-light citations, demand individual sensor calibration logs, vendor service contracts, and signal phase timing sheets.</li>
+  </ol>
+</body>
+</html>`;
+}
+
+export function openPrintableCaseExhibit(data: EvidenceMemoInput): void {
+  if (typeof window === 'undefined') return;
+  const html = buildPrintableCaseExhibitHtml(data);
+  const win = window.open('', '_blank', 'noopener');
+  if (win && win.document) {
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    setTimeout(() => {
+      try {
+        win.print();
+      } catch {}
+    }, 300);
+    return;
+  }
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `discovery-exhibit-${data.lat.toFixed(4)}-${data.lon.toFixed(4)}.html`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function downloadTextFile(filename: string, content: string): void {

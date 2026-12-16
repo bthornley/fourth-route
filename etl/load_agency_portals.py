@@ -186,6 +186,60 @@ def main():
     )"""
 
     execute_values(cur, upsert_sql, rows, template=template, page_size=200)
+
+    # Record daily snapshot rows into historical archive for legal/arrest-date verification
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agency_portals_history (
+            id bigserial PRIMARY KEY,
+            slug text NOT NULL,
+            snapshot_date date NOT NULL DEFAULT CURRENT_DATE,
+            total_cameras integer,
+            data_retention integer,
+            organization_count integer,
+            receiving_organization_count integer,
+            public_search_audit boolean,
+            total_searches integer,
+            vehicles_captured bigint,
+            organizations_shared_with jsonb,
+            recorded_at timestamptz NOT NULL DEFAULT now(),
+            UNIQUE (slug, snapshot_date)
+        );
+        """
+    )
+    history_rows = [
+        (
+            r[0],
+            (r[21].date() if hasattr(r[21], "date") else datetime.utcnow().date()),
+            r[8], r[10], r[14], r[16], r[19], r[9], r[11], r[15],
+        )
+        for r in rows
+    ]
+    history_sql = """
+    INSERT INTO agency_portals_history (
+        slug, snapshot_date, total_cameras, data_retention,
+        organization_count, receiving_organization_count,
+        public_search_audit, total_searches, vehicles_captured,
+        organizations_shared_with
+    ) VALUES %s
+    ON CONFLICT (slug, snapshot_date) DO UPDATE SET
+        total_cameras = EXCLUDED.total_cameras,
+        data_retention = EXCLUDED.data_retention,
+        organization_count = EXCLUDED.organization_count,
+        receiving_organization_count = EXCLUDED.receiving_organization_count,
+        public_search_audit = EXCLUDED.public_search_audit,
+        total_searches = EXCLUDED.total_searches,
+        vehicles_captured = EXCLUDED.vehicles_captured,
+        organizations_shared_with = EXCLUDED.organizations_shared_with,
+        recorded_at = now();
+    """
+    execute_values(
+        cur,
+        history_sql,
+        history_rows,
+        template="(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)",
+        page_size=200,
+    )
     conn.commit()
 
     # 4. Print summary stats

@@ -514,6 +514,18 @@ export interface AgencyPortalSummaryItem {
   attribution?: string;
 }
 
+export interface AgencyPortalSnapshot {
+  snapshot_date: string;
+  total_cameras?: number | null;
+  data_retention?: number | null;
+  organization_count?: number | null;
+  receiving_organization_count?: number | null;
+  public_search_audit?: boolean | null;
+  total_searches?: number | null;
+  vehicles_captured?: number | null;
+  recorded_at?: string | null;
+}
+
 export interface AgencyPortalDetail extends AgencyPortalSummaryItem {
   organizations_shared_with?: string[];
   organizations_received_from?: string[];
@@ -524,6 +536,7 @@ export interface AgencyPortalDetail extends AgencyPortalSummaryItem {
   federal_awards?: FederalAwardRecord[];
   foia_requests?: AgencyFoiaRequestRecord[];
   court_cases?: AgencyCourtCaseRecord[];
+  history?: AgencyPortalSnapshot[];
 }
 
 export interface CivicFeedSummary {
@@ -801,5 +814,34 @@ export async function lookupEvidence(lat: number, lon: number, radiusM = 800): P
     body: JSON.stringify({ lat, lon, radius_m: radiusM }),
   });
   if (!res.ok) throw new Error(`Evidence lookup failed (${res.status})`);
+  return res.json();
+}
+
+export interface ProInterestPayload {
+  email: string;
+  organization?: string;
+  role_type?: string;
+  request_kind: 'agency_alert' | 'corridor_alert' | 'pro_batch_api';
+  target_slug?: string;
+  target_label?: string;
+  lat?: number;
+  lon?: number;
+  radius_m?: number;
+  incident_date?: string;
+  notes?: string;
+}
+
+export async function submitProInterest(
+  payload: ProInterestPayload,
+): Promise<{ id: number; status: string; message: string }> {
+  const res = await fetch(`${API_BASE}/pro/interest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.detail || `Request failed (${res.status})`);
+  }
   return res.json();
 }

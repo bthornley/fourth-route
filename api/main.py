@@ -49,11 +49,78 @@ def get_db() -> Generator:
 # App setup
 # ---------------------------------------------------------------------------
 
+def _ensure_lane_a_tables(conn) -> None:
+    """Create historical snapshot & legal monitoring tables idempotently and backfill baseline."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS agency_portals_history (
+                id bigserial PRIMARY KEY,
+                slug text NOT NULL,
+                snapshot_date date NOT NULL DEFAULT CURRENT_DATE,
+                total_cameras integer,
+                data_retention integer,
+                organization_count integer,
+                receiving_organization_count integer,
+                public_search_audit boolean,
+                total_searches integer,
+                vehicles_captured bigint,
+                organizations_shared_with jsonb,
+                recorded_at timestamptz NOT NULL DEFAULT now(),
+                UNIQUE (slug, snapshot_date)
+            );
+            CREATE INDEX IF NOT EXISTS idx_agency_portals_history_slug_date
+                ON agency_portals_history (slug, snapshot_date DESC);
+
+            CREATE TABLE IF NOT EXISTS legal_monitor_requests (
+                id bigserial PRIMARY KEY,
+                email text NOT NULL,
+                organization text,
+                role_type text,
+                request_kind text NOT NULL,
+                target_slug text,
+                target_label text,
+                lat double precision,
+                lon double precision,
+                radius_m integer,
+                incident_date text,
+                notes text,
+                created_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE INDEX IF NOT EXISTS idx_legal_monitor_kind_slug
+                ON legal_monitor_requests (request_kind, target_slug);
+            """
+        )
+        cur.execute("SELECT 1 FROM agency_portals_history LIMIT 1")
+        if cur.fetchone() is None:
+            cur.execute(
+                """
+                INSERT INTO agency_portals_history (
+                    slug, snapshot_date, total_cameras, data_retention,
+                    organization_count, receiving_organization_count,
+                    public_search_audit, total_searches, vehicles_captured,
+                    organizations_shared_with
+                )
+                SELECT
+                    slug,
+                    COALESCE(snapshot_date::date, CURRENT_DATE),
+                    total_cameras, data_retention,
+                    organization_count, receiving_organization_count,
+                    public_search_audit, total_searches, vehicles_captured,
+                    organizations_shared_with
+                FROM agency_portals
+                ON CONFLICT (slug, snapshot_date) DO NOTHING
+                """
+            )
+    conn.commit()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     log.info("API starting — checking DB connection...")
     try:
         conn = psycopg2.connect(DATABASE_URL)
+        _ensure_lane_a_tables(conn)
         conn.close()
         log.info("DB connection OK ✓")
     except Exception as e:
@@ -723,6 +790,23 @@ def get_agency(slug: str, db=Depends(get_db)):
         actions, contract, incidents, federal_awards, foia_requests, court_cases = _fetch_civic_context(
             cur, row.get("slug"), row.get("state"), row.get("city"), row.get("county")
         )
+        history_rows = []
+        try:
+            cur.execute(
+                """
+                SELECT snapshot_date, total_cameras, data_retention,
+                       organization_count, receiving_organization_count,
+                       public_search_audit, total_searches, vehicles_captured, recorded_at
+                FROM agency_portals_history
+                WHERE slug = %s
+                ORDER BY snapshot_date DESC
+                LIMIT 24
+                """,
+                (slug,),
+            )
+            history_rows = cur.fetchall()
+        except Exception:
+            db.rollback()
     result = dict(row)
     result["actions"] = actions
     result["contract"] = contract
@@ -730,7 +814,28 @@ def get_agency(slug: str, db=Depends(get_db)):
     result["federal_awards"] = federal_awards
     result["foia_requests"] = foia_requests
     result["court_cases"] = court_cases
+    result["history"] = history_rows
     return result
+
+
+@app.get("/agencies/{slug}/history", tags=["Agencies"])
+def get_agency_history(slug: str, db=Depends(get_db)):
+    """Return historical transparency portal disclosure snapshots for an agency."""
+    with db.cursor() as cur:
+        cur.execute(
+            """
+            SELECT snapshot_date, total_cameras, data_retention,
+                   organization_count, receiving_organization_count,
+                   public_search_audit, total_searches, vehicles_captured, recorded_at
+            FROM agency_portals_history
+            WHERE slug = %s
+            ORDER BY snapshot_date DESC
+            LIMIT 60
+            """,
+            (slug,),
+        )
+        snapshots = cur.fetchall()
+    return {"slug": slug, "snapshots": snapshots}
 
 
 @app.get("/civic/feed", tags=["Agencies"])
@@ -1546,6 +1651,34 @@ def lookup_evidence(req: EvidenceLookupRequest, db=Depends(get_db)):
     }
 
 
+def _send_admin_alert(subject: str, webhook_text: str, email_text: str) -> None:
+    """Dispatch best-effort notification via Webhook and/or Resend if configured."""
+    webhook_url = os.getenv("ALERT_WEBHOOK_URL")
+    if webhook_url:
+        try:
+            requests.post(webhook_url, json={"text": webhook_text}, timeout=5)
+        except Exception as e:
+            log.warning(f"Failed to post alert webhook: {e}")
+
+    resend_key = os.getenv("RESEND_API_KEY")
+    alert_email = os.getenv("ALERT_EMAIL", "bthornley@gmail.com")
+    if resend_key:
+        try:
+            requests.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+                json={
+                    "from": "Fourth Route Alerts <alerts@fourthroute.org>",
+                    "to": [alert_email],
+                    "subject": subject,
+                    "text": email_text,
+                },
+                timeout=5,
+            )
+        except Exception as e:
+            log.warning(f"Failed to send email via Resend: {e}")
+
+
 def _notify_new_camera_report(
     report_id: int,
     lat: float,
@@ -1555,7 +1688,7 @@ def _notify_new_camera_report(
     placement_type: str | None = None,
     facing_direction: str | None = None,
 ):
-    """Best-effort notification via Webhook, Resend, or SMTP if configured."""
+    """Best-effort notification via Webhook or Resend if configured."""
     log.info(
         f"🚨 NEW CAMERA REPORTED [ID #{report_id}]: ({lat}, {lon}) operator={operator} placement={placement_type} dir={facing_direction}"
     )
@@ -1567,49 +1700,101 @@ def _notify_new_camera_report(
         extra.append(f"Facing: {facing_direction}")
     extra_line = " · ".join(extra)
 
-    # 1. Discord/Slack/Generic Webhook
-    webhook_url = os.getenv("ALERT_WEBHOOK_URL")
-    if webhook_url:
-        try:
-            payload = {
-                "text": (
-                    f"🚨 *New ALPR Camera Reported* (ID #{report_id})\n"
-                    f"• Location: {lat:.5f}, {lon:.5f}\n"
-                    f"• Operator: {operator or 'Unknown'}\n"
-                    + (f"• {extra_line}\n" if extra_line else "")
-                    + f"• Notes: {notes or 'None'}\n• Inspect: https://fourthroute.org?lat={lat}&lon={lon}"
-                )
-            }
-            requests.post(webhook_url, json=payload, timeout=5)
-        except Exception as e:
-            log.warning(f"Failed to post alert webhook: {e}")
+    _send_admin_alert(
+        subject=f"🚨 New Camera Reported: ({lat:.4f}, {lon:.4f})",
+        webhook_text=(
+            f"🚨 *New ALPR Camera Reported* (ID #{report_id})\n"
+            f"• Location: {lat:.5f}, {lon:.5f}\n"
+            f"• Operator: {operator or 'Unknown'}\n"
+            + (f"• {extra_line}\n" if extra_line else "")
+            + f"• Notes: {notes or 'None'}\n• Inspect: https://fourthroute.org?lat={lat}&lon={lon}"
+        ),
+        email_text=(
+            f"A user reported a new surveillance camera:\n\n"
+            f"ID: #{report_id}\n"
+            f"Coordinates: {lat}, {lon}\n"
+            f"Operator: {operator or 'Not specified'}\n"
+            + (f"{extra_line}\n" if extra_line else "")
+            + f"Notes: {notes or 'None'}\n\n"
+            f"Map link: https://fourthroute.org?lat={lat}&lon={lon}"
+        ),
+    )
 
-    # 2. Resend API if configured
-    resend_key = os.getenv("RESEND_API_KEY")
-    alert_email = os.getenv("ALERT_EMAIL", "bthornley@gmail.com")
-    if resend_key:
-        try:
-            requests.post(
-                "https://api.resend.com/emails",
-                headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
-                json={
-                    "from": "Fourth Route Alerts <alerts@fourthroute.org>",
-                    "to": [alert_email],
-                    "subject": f"🚨 New Camera Reported: ({lat:.4f}, {lon:.4f})",
-                    "text": (
-                        f"A user reported a new surveillance camera:\n\n"
-                        f"ID: #{report_id}\n"
-                        f"Coordinates: {lat}, {lon}\n"
-                        f"Operator: {operator or 'Not specified'}\n"
-                        + (f"{extra_line}\n" if extra_line else "")
-                        + f"Notes: {notes or 'None'}\n\n"
-                        f"Map link: https://fourthroute.org?lat={lat}&lon={lon}"
-                    )
-                },
-                timeout=5
+
+class ProInterestRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=200)
+    organization: str | None = Field(default=None, max_length=200)
+    role_type: str | None = Field(default="defense_counsel", max_length=64)
+    request_kind: str = Field(..., pattern="^(agency_alert|corridor_alert|pro_batch_api)$")
+    target_slug: str | None = Field(default=None, max_length=160)
+    target_label: str | None = Field(default=None, max_length=240)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+    radius_m: int | None = Field(default=None, ge=50, le=50000)
+    incident_date: str | None = Field(default=None, max_length=64)
+    notes: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        s = v.strip()
+        if "@" not in s or "." not in s.split("@")[-1]:
+            raise ValueError("Valid email address required")
+        return s
+
+
+@app.post("/pro/interest", tags=["Agencies"], status_code=201)
+def submit_pro_interest(req: ProInterestRequest, background_tasks: BackgroundTasks, db=Depends(get_db)):
+    """Capture agency/corridor change alert & Pro legal/API waitlist signups."""
+    with db.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO legal_monitor_requests (
+                email, organization, role_type, request_kind,
+                target_slug, target_label, lat, lon, radius_m, incident_date, notes
             )
-        except Exception as e:
-            log.warning(f"Failed to send email via Resend: {e}")
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
+            """,
+            (
+                req.email,
+                req.organization,
+                req.role_type,
+                req.request_kind,
+                req.target_slug,
+                req.target_label,
+                req.lat,
+                req.lon,
+                req.radius_m,
+                req.incident_date,
+                req.notes,
+            ),
+        )
+        new_id = cur.fetchone()["id"]
+    db.commit()
+
+    background_tasks.add_task(
+        _send_admin_alert,
+        subject=f"⚖️ New Pro/Alert Request ({req.request_kind}): {req.target_label or req.target_slug or req.email}",
+        webhook_text=(
+            f"⚖️ *New Pro / Legal Monitor Signup* (#{new_id})\n"
+            f"• Kind: `{req.request_kind}` · Role: `{req.role_type}`\n"
+            f"• Email: {req.email} ({req.organization or 'No org'})\n"
+            f"• Target: {req.target_label or req.target_slug or 'Corridor'}"
+        ),
+        email_text=(
+            f"New Lane A Legal/Pro alert signup (#{new_id}):\n\n"
+            f"Kind: {req.request_kind}\nRole: {req.role_type}\nEmail: {req.email}\n"
+            f"Org: {req.organization or 'N/A'}\nTarget: {req.target_label or req.target_slug or 'N/A'}\n"
+            f"Coords: {req.lat}, {req.lon} (r={req.radius_m})\nIncident Date: {req.incident_date or 'N/A'}\n"
+            f"Notes: {req.notes or 'None'}\n"
+        ),
+    )
+    return {
+        "id": new_id,
+        "status": "registered",
+        "message": "Registered! We will notify you on policy/camera changes and Pro batch access.",
+    }
 
 
 def verify_admin_token(
