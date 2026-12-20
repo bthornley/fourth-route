@@ -2366,6 +2366,27 @@ export function PortalsPage({ navigate, navSearch }: Props) {
                   </View>
                 )}
 
+                {detail.evidence_submissions && detail.evidence_submissions.length > 0 && (
+                  <View style={[styles.policyBox, { borderColor: '#10b98155', gap: 6 }]}>
+                    <Text style={[styles.sectionMiniTitle, { color: '#4ade80', marginBottom: 0 }]}>
+                      📂 RETURNED FOIA &amp; CASE OUTCOME VAULT ({detail.evidence_submissions.length})
+                    </Text>
+                    {detail.evidence_submissions.slice(0, 6).map(sub => (
+                      <View key={sub.id} style={styles.dossierCivicItem}>
+                        <Text style={styles.dossierCivicTitle}>
+                          [{sub.record_type.replace(/_/g, ' ').toUpperCase()}] {sub.title}
+                        </Text>
+                        <Text style={styles.policyText}>{sub.outcome_summary}</Text>
+                        {sub.source_url && (
+                          <TouchableOpacity onPress={() => Linking.openURL(sub.source_url!)}>
+                            <Text style={styles.sourceCiteText}>Linked Document ↗</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    ))}
+                  </View>
+                )}
+
                 {/* Prohibited Uses */}
                 {!!detail.prohibited_uses && (
                   <View style={styles.policyBox}>

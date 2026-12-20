@@ -134,6 +134,43 @@ def _ensure_lane_a_tables(conn) -> None:
                 ON agency_portal_diffs (snapshot_date DESC, severity, state);
             CREATE INDEX IF NOT EXISTS idx_agency_portal_diffs_slug
                 ON agency_portal_diffs (slug, snapshot_date DESC);
+
+            CREATE TABLE IF NOT EXISTS watchlist_alert_deliveries (
+                id bigserial PRIMARY KEY,
+                request_id bigint NOT NULL REFERENCES legal_monitor_requests(id) ON DELETE CASCADE,
+                diff_id bigint NOT NULL REFERENCES agency_portal_diffs(id) ON DELETE CASCADE,
+                delivery_channel text NOT NULL DEFAULT 'resend',
+                delivery_status text NOT NULL DEFAULT 'queued',
+                sent_at timestamptz NOT NULL DEFAULT now(),
+                UNIQUE (request_id, diff_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_watchlist_deliveries_status
+                ON watchlist_alert_deliveries (delivery_status, sent_at DESC);
+
+            CREATE TABLE IF NOT EXISTS camera_evidence_submissions (
+                id bigserial PRIMARY KEY,
+                camera_id integer REFERENCES cameras(id) ON DELETE SET NULL,
+                agency_slug text,
+                state text,
+                city text,
+                lat double precision,
+                lon double precision,
+                record_type text NOT NULL CHECK (
+                    record_type IN ('foia_response', 'calibration_log', 'ticket_dismissed', 'signage_audit')
+                ),
+                title text NOT NULL,
+                outcome_summary text NOT NULL,
+                source_url text,
+                status text NOT NULL DEFAULT 'approved' CHECK (status IN ('approved', 'pending', 'rejected')),
+                submitter_hash text NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE INDEX IF NOT EXISTS idx_evidence_submissions_slug
+                ON camera_evidence_submissions (agency_slug, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_evidence_submissions_state
+                ON camera_evidence_submissions (state, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_evidence_submissions_cam
+                ON camera_evidence_submissions (camera_id, created_at DESC);
             """
         )
         cur.execute("SELECT 1 FROM agency_portals_history LIMIT 1")
@@ -757,6 +794,13 @@ def get_camera_agency(camera_id: int, db=Depends(get_db)):
     result["federal_awards"] = federal_awards
     result["foia_requests"] = foia_requests
     result["court_cases"] = court_cases
+    result["evidence_submissions"] = _fetch_evidence_submissions(
+        cur,
+        agency_slug=row.get("agency_slug"),
+        state_abbr=state_abbr,
+        city_name=row.get("place_name"),
+        camera_id=camera_id,
+    )
     return result
 
 
@@ -902,6 +946,12 @@ def get_agency(slug: str, db=Depends(get_db)):
     result["court_cases"] = court_cases
     result["history"] = history_rows
     result["diffs"] = diff_rows
+    result["evidence_submissions"] = _fetch_evidence_submissions(
+        cur,
+        agency_slug=row.get("slug"),
+        state_abbr=row.get("state"),
+        city_name=row.get("city"),
+    )
     return result
 
 
@@ -1790,6 +1840,16 @@ def lookup_evidence(req: EvidenceLookupRequest, db=Depends(get_db)):
                 )
                 enforcement_programs.extend(cur.fetchall())
 
+        evidence_submissions = _fetch_evidence_submissions(
+            cur,
+            agency_slug=primary_agency["slug"] if primary_agency else None,
+            state_abbr=center_state,
+            city_name=place_name,
+            lat=req.lat,
+            lon=req.lon,
+            radius_m=req.radius_m,
+        )
+
     agencies_list = list(agencies_by_slug.values())
     unaudited_cnt = sum(1 for a in agencies_list if a.get("public_search_audit") is False)
     return {
@@ -1808,10 +1868,12 @@ def lookup_evidence(req: EvidenceLookupRequest, db=Depends(get_db)):
             "incidents_count": len(agg["incidents"]),
             "foia_releases_count": len(agg["foia_requests"]),
             "contracts_count": len(agg["contracts"]),
+            "evidence_submissions_count": len(evidence_submissions),
         },
         "cameras": cameras_out,
         "agencies": agencies_list,
         "enforcement_programs": enforcement_programs,
+        "evidence_submissions": evidence_submissions,
         **agg,
     }
 
@@ -1959,6 +2021,207 @@ def submit_pro_interest(req: ProInterestRequest, background_tasks: BackgroundTas
         "id": new_id,
         "status": "registered",
         "message": "Registered! We will notify you on policy/camera changes and Pro batch access.",
+    }
+
+
+VALID_EVIDENCE_RECORD_TYPES = {
+    "foia_response",
+    "calibration_log",
+    "ticket_dismissed",
+    "signage_audit",
+}
+
+
+def _scrub_pii_text(value: str | None) -> str:
+    """Redact emails, phone numbers, and SSN-like sequences before storing community records."""
+    if not value:
+        return ""
+    cleaned = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[REDACTED EMAIL]", value)
+    cleaned = re.sub(r"\b\d{3}-\d{2}-\d{4}\b", "[REDACTED ID]", cleaned)
+    cleaned = re.sub(r"(?<!\d)(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}(?!\d)", "[REDACTED PHONE]", cleaned)
+    return cleaned.strip()
+
+
+def _fetch_evidence_submissions(
+    cur,
+    agency_slug: str | None = None,
+    state_abbr: str | None = None,
+    city_name: str | None = None,
+    camera_id: int | None = None,
+    lat: float | None = None,
+    lon: float | None = None,
+    radius_m: float = 1600,
+    limit: int = 12,
+) -> list[dict]:
+    """Fetch approved community-contributed FOIA logs & ticket outcome records matching context."""
+    conds: list[str] = []
+    params: list = []
+    if camera_id is not None:
+        conds.append("camera_id = %s")
+        params.append(camera_id)
+    if agency_slug:
+        conds.append("agency_slug = %s")
+        params.append(agency_slug)
+    if state_abbr and city_name:
+        conds.append("(state = %s AND city IS NOT NULL AND lower(city) = lower(%s))")
+        params.extend([state_abbr.upper(), city_name.strip()])
+    if lat is not None and lon is not None:
+        deg_buf = max(0.005, radius_m / 111_000.0)
+        conds.append(
+            "(lat IS NOT NULL AND lon IS NOT NULL AND lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s)"
+        )
+        params.extend([lat - deg_buf, lat + deg_buf, lon - deg_buf, lon + deg_buf])
+
+    if not conds:
+        return []
+    try:
+        cur.execute(
+            f"""
+            SELECT id, camera_id, agency_slug, state, city, lat, lon,
+                   record_type, title, outcome_summary, source_url, created_at
+            FROM camera_evidence_submissions
+            WHERE status = 'approved' AND ({' OR '.join(conds)})
+            ORDER BY created_at DESC
+            LIMIT %s
+            """,
+            (*params, limit),
+        )
+        return cur.fetchall()
+    except Exception as e:
+        log.warning(f"Evidence submissions lookup skipped: {e}")
+        return []
+
+
+class EvidenceSubmissionRequest(BaseModel):
+    camera_id: int | None = None
+    agency_slug: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=2)
+    city: str | None = Field(default=None, max_length=120)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+    record_type: str = Field(..., max_length=32)
+    title: str = Field(..., min_length=4, max_length=160)
+    outcome_summary: str = Field(..., min_length=8, max_length=1200)
+    source_url: str | None = Field(default=None, max_length=400)
+
+    @field_validator("record_type")
+    @classmethod
+    def check_record_type(cls, v: str) -> str:
+        val = (v or "").strip().lower()
+        if val not in VALID_EVIDENCE_RECORD_TYPES:
+            raise ValueError("Invalid record_type")
+        return val
+
+    @field_validator("source_url")
+    @classmethod
+    def check_source_url(cls, v: str | None) -> str | None:
+        if not v or not v.strip():
+            return None
+        cleaned = v.strip()
+        if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
+            raise ValueError("source_url must start with https:// or http://")
+        return cleaned
+
+
+@app.get("/evidence/submissions", tags=["Agencies"])
+def list_evidence_submissions(
+    agency_slug: str | None = Query(default=None, max_length=120),
+    state: str | None = Query(default=None, max_length=2),
+    camera_id: int | None = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+    db=Depends(get_db),
+):
+    """List verified community-contributed FOIA responses, calibration logs, and dismissal outcomes."""
+    where_parts = ["status = 'approved'"]
+    params: list = []
+    if agency_slug:
+        where_parts.append("agency_slug = %s")
+        params.append(agency_slug)
+    if state:
+        where_parts.append("state = %s")
+        params.append(state.upper())
+    if camera_id is not None:
+        where_parts.append("camera_id = %s")
+        params.append(camera_id)
+
+    with db.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT id, camera_id, agency_slug, state, city, lat, lon,
+                   record_type, title, outcome_summary, source_url, created_at
+            FROM camera_evidence_submissions
+            WHERE {' AND '.join(where_parts)}
+            ORDER BY created_at DESC
+            LIMIT %s
+            """,
+            (*params, limit),
+        )
+        items = cur.fetchall()
+    return {"total": len(items), "submissions": items}
+
+
+@app.post("/evidence/submissions", tags=["Agencies"], status_code=201)
+def submit_evidence_record(
+    req: EvidenceSubmissionRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db=Depends(get_db),
+):
+    """Contribute a redacted FOIA response, calibration log, signage audit, or citation outcome."""
+    submitter_hash = _compute_voter_hash(request)
+    clean_title = _scrub_pii_text(req.title)
+    clean_summary = _scrub_pii_text(req.outcome_summary)
+    st = req.state.strip().upper() if req.state else None
+    cty = req.city.strip() if req.city else None
+
+    with db.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO camera_evidence_submissions (
+                camera_id, agency_slug, state, city, lat, lon,
+                record_type, title, outcome_summary, source_url,
+                status, submitter_hash
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'approved', %s)
+            RETURNING id, camera_id, agency_slug, state, city, lat, lon,
+                      record_type, title, outcome_summary, source_url, created_at
+            """,
+            (
+                req.camera_id,
+                req.agency_slug,
+                st,
+                cty,
+                req.lat,
+                req.lon,
+                req.record_type,
+                clean_title,
+                clean_summary,
+                req.source_url,
+                submitter_hash,
+            ),
+        )
+        row = cur.fetchone()
+    db.commit()
+
+    background_tasks.add_task(
+        _send_admin_alert,
+        subject=f"📂 New Evidence Vault Record ({req.record_type}): {clean_title}",
+        webhook_text=(
+            f"📂 *New Community Evidence Record* (#{row['id']})\n"
+            f"• Type: `{req.record_type}` · Target: `{req.agency_slug or cty or st or 'Corridor'}`\n"
+            f"• Title: {clean_title}"
+        ),
+        email_text=(
+            f"New Evidence Vault submission (#{row['id']}):\n"
+            f"Type: {req.record_type}\nAgency: {req.agency_slug or 'N/A'}\n"
+            f"Location: {cty or ''} {st or ''}\nTitle: {clean_title}\n"
+            f"Summary: {clean_summary}\nURL: {req.source_url or 'None'}\n"
+        ),
+    )
+    return {
+        "status": "saved",
+        "submission": row,
+        "message": "Record scrubbed and added to the Evidence Vault — thank you!",
     }
 
 
@@ -2606,6 +2869,34 @@ def _effective_radius(requested_m: float) -> float:
     return min(requested_m, MAX_DETECTION_RADIUS_M)
 
 
+def _bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Compute initial compass bearing (0..360 deg) from point 1 to point 2."""
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dlon = math.radians(lon2 - lon1)
+    y = math.sin(dlon) * math.cos(phi2)
+    x = math.cos(phi1) * math.sin(phi2) - math.sin(phi1) * math.cos(phi2) * math.cos(dlon)
+    return (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
+
+
+def _segment_bearing_near(coords: list[tuple[float, float]], cam_lat: float, cam_lon: float) -> float | None:
+    """Estimate road travel bearing at the vertex nearest to a camera."""
+    if len(coords) < 2:
+        return None
+    cos_lat = math.cos(math.radians(cam_lat))
+    best_i = 0
+    best_d2 = float("inf")
+    for i, (la, lo) in enumerate(coords):
+        d2 = (la - cam_lat) ** 2 + ((lo - cam_lon) * cos_lat) ** 2
+        if d2 < best_d2:
+            best_d2 = d2
+            best_i = i
+    i0 = max(0, best_i - 1)
+    i1 = min(len(coords) - 1, best_i + 1)
+    if i0 == i1:
+        return None
+    return _bearing_deg(coords[i0][0], coords[i0][1], coords[i1][0], coords[i1][1])
+
+
 def _cameras_near_route(
     conn,
     route: dict,
@@ -2615,8 +2906,9 @@ def _cameras_near_route(
     categories: list[str] | None = None,
 ) -> list[dict]:
     """
-    Return every camera within radius_m of the route geometry (optionally filtered by category),
-    with its distance to the nearer trip endpoint (used to avoid excluding cameras at endpoints).
+    Return active cameras within radius_m of the route geometry (excluding community-confirmed
+    dismantled poles and off-street perpendicular cross-street mounts whose lens direction is known),
+    with distance to the nearer trip endpoint.
     """
     all_coords: list[tuple[float, float]] = []
     for leg in route.get("trip", {}).get("legs", []):
@@ -2645,15 +2937,33 @@ def _cameras_near_route(
                    ST_X(geom::geometry) AS lon,
                    COALESCE(camera_category, 'alpr') AS camera_category,
                    operator,
+                   direction,
+                   confidence,
+                   ST_Distance(geom, ST_GeomFromText(%s, 4326)::geography) AS route_dist_m,
                    LEAST(
                        ST_Distance(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography),
                        ST_Distance(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography)
                    ) AS endpoint_dist_m
             FROM cameras
             WHERE ST_DWithin(geom, ST_GeomFromText(%s, 4326)::geography, %s)
+              AND COALESCE(confidence, 1.0) >= 0.35
               {cat_sql}
             """,
-            (origin[1], origin[0], dest[1], dest[0], wkt, radius_m, *cat_params),
+            (wkt, origin[1], origin[0], dest[1], dest[0], wkt, radius_m, *cat_params),
         )
-        return [dict(r) for r in cur.fetchall()]
+        raw_rows = [dict(r) for r in cur.fetchall()]
+
+    filtered: list[dict] = []
+    for r in raw_rows:
+        cam_dir = r.get("direction")
+        r_dist = float(r.get("route_dist_m") or 0)
+        if cam_dir is not None and r_dist > 18.0:
+            seg_brg = _segment_bearing_near(coords, float(r["lat"]), float(r["lon"]))
+            if seg_brg is not None:
+                # Side-street camera aimed nearly perpendicular (>=75 deg off travel lane) >18m away
+                axis_alignment = abs(math.cos(math.radians(float(cam_dir) - seg_brg)))
+                if axis_alignment < 0.25:
+                    continue
+        filtered.append(r)
+    return filtered
 

@@ -56,6 +56,8 @@ jobs:
         if: success()
         env:
           DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
         run: python etl/sync_agency_portals.py
 
       - name: Refresh accountability views & check portal snapshot freshness
@@ -70,7 +72,7 @@ jobs:
           conn.autocommit = True
           cur = conn.cursor()
           cur.execute("SET statement_timeout = '10min'")
-          for sql_path in ("db/jurisdictions.sql", "db/agency_portals.sql", "db/portal_diffs.sql", "db/camera_verifications.sql"):
+          for sql_path in ("db/jurisdictions.sql", "db/agency_portals.sql", "db/portal_diffs.sql", "db/camera_verifications.sql", "db/watchlist_alerts.sql", "db/evidence_vault.sql"):
               cur.execute(Path(sql_path).read_text(encoding="utf-8"))
           cur.execute("SELECT COUNT(*), COUNT(*) FILTER (WHERE has_verified_portal) FROM camera_agency")
           cam_total, portal_matched = cur.fetchone()

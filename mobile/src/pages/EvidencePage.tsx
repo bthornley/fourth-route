@@ -14,7 +14,9 @@ import { track } from '@vercel/analytics';
 import {
   geocodeSearch,
   lookupEvidence,
+  submitEvidenceRecord,
   EvidenceLookupResponse,
+  EvidenceSubmissionRecord,
 } from '../services/api';
 import { PageHeader } from '../components/PageHeader';
 import { ProMonitorForm } from '../components/ProMonitorForm';
@@ -49,6 +51,13 @@ export function EvidencePage({ navigate }: Props) {
   const [caseNumber, setCaseNumber] = useState('');
   const [clientMatter, setClientMatter] = useState('');
   const [incidentDate, setIncidentDate] = useState('');
+  const [showVaultForm, setShowVaultForm] = useState(false);
+  const [vaultType, setVaultType] = useState<EvidenceSubmissionRecord['record_type']>('foia_response');
+  const [vaultTitle, setVaultTitle] = useState('');
+  const [vaultSummary, setVaultSummary] = useState('');
+  const [vaultUrl, setVaultUrl] = useState('');
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vaultMsg, setVaultMsg] = useState<string | null>(null);
 
   const runLookup = useCallback(async (lat: number, lon: number, rad: number, label: string) => {
     setLoading(true);
@@ -255,8 +264,124 @@ export function EvidencePage({ navigate }: Props) {
                 >
                   <Text style={styles.memoBtnText}>⬇ Download .txt</Text>
                 </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.memoBtn, { backgroundColor: '#064e3b', borderColor: '#10b981' }]}
+                  onPress={() => {
+                    setShowVaultForm(v => !v);
+                    setVaultMsg(null);
+                  }}
+                >
+                  <Text style={styles.memoBtnText}>
+                    {showVaultForm ? '▲ Hide Vault Upload' : '📂 Submit FOIA / Outcome'}
+                  </Text>
+                </TouchableOpacity>
               </View>
             </View>
+
+            {showVaultForm && (
+              <View style={[styles.memoBox, { borderColor: '#10b98155' }]}>
+                <Text style={[styles.sectionTitle, { color: '#4ade80' }]}>
+                  CONTRIBUTE REDACTED FOIA, CALIBRATION LOG OR TICKET OUTCOME
+                </Text>
+                <Text style={styles.cardSub}>
+                  Emails, phone numbers, and SSN-format strings are scrubbed automatically before saving. Never paste unredacted license plates or private client details.
+                </Text>
+                <View style={styles.radiusRow}>
+                  {(
+                    [
+                      ['foia_response', '📂 FOIA Release'],
+                      ['calibration_log', '📐 Calibration Log'],
+                      ['ticket_dismissed', '⚖️ Ticket Dismissed'],
+                      ['signage_audit', '🚧 Signage Audit'],
+                    ] as const
+                  ).map(([rt, lbl]) => (
+                    <TouchableOpacity
+                      key={rt}
+                      style={[styles.chip, vaultType === rt && styles.chipActive]}
+                      onPress={() => setVaultType(rt)}
+                    >
+                      <Text style={[styles.chipText, vaultType === rt && styles.chipTextActive]}>{lbl}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Short title (e.g. City calibration log missing 2026 Q3)"
+                  placeholderTextColor="#64748b"
+                  value={vaultTitle}
+                  onChangeText={setVaultTitle}
+                />
+                <TextInput
+                  style={[styles.input, { minHeight: 68 }]}
+                  multiline
+                  placeholder="Verified findings / outcome summary (e.g. Judge dismissed under AB 645 missing 30-day signage notice)"
+                  placeholderTextColor="#64748b"
+                  value={vaultSummary}
+                  onChangeText={setVaultSummary}
+                />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Optional public document link (https://muckrock.com/... or city PDF URL)"
+                  placeholderTextColor="#64748b"
+                  value={vaultUrl}
+                  onChangeText={setVaultUrl}
+                />
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <TouchableOpacity
+                    style={[styles.searchBtn, { backgroundColor: '#15803d', opacity: vaultBusy ? 0.6 : 1 }]}
+                    disabled={vaultBusy}
+                    onPress={async () => {
+                      if (!vaultTitle.trim() || !vaultSummary.trim()) {
+                        setVaultMsg('Please enter both a short title and summary.');
+                        return;
+                      }
+                      setVaultBusy(true);
+                      setVaultMsg(null);
+                      try {
+                        const primary = data.agencies[0];
+                        const res = await submitEvidenceRecord({
+                          agency_slug: primary?.slug,
+                          state: primary?.state || data.cameras[0]?.state || undefined,
+                          city: primary?.city || data.cameras[0]?.city || undefined,
+                          lat: data.lat,
+                          lon: data.lon,
+                          record_type: vaultType,
+                          title: vaultTitle.trim(),
+                          outcome_summary: vaultSummary.trim(),
+                          source_url: vaultUrl.trim() || undefined,
+                        });
+                        setData(prev =>
+                          prev
+                            ? {
+                                ...prev,
+                                evidence_submissions: [res.submission, ...(prev.evidence_submissions || [])],
+                                summary: {
+                                  ...prev.summary,
+                                  evidence_submissions_count: (prev.summary.evidence_submissions_count || 0) + 1,
+                                },
+                              }
+                            : prev,
+                        );
+                        setVaultTitle('');
+                        setVaultSummary('');
+                        setVaultUrl('');
+                        setVaultMsg(res.message);
+                        try {
+                          track('evidence_vault_submitted', { record_type: vaultType });
+                        } catch {}
+                      } catch (err: any) {
+                        setVaultMsg(err?.message || 'Unable to save record right now.');
+                      } finally {
+                        setVaultBusy(false);
+                      }
+                    }}
+                  >
+                    <Text style={styles.searchBtnText}>{vaultBusy ? 'Saving…' : 'Save to Evidence Vault'}</Text>
+                  </TouchableOpacity>
+                  {vaultMsg && <Text style={[styles.cardSub, { color: '#4ade80' }]}>{vaultMsg}</Text>}
+                </View>
+              </View>
+            )}
 
             {showCaseFields && (
               <View style={styles.memoBox}>
@@ -359,6 +484,35 @@ export function EvidencePage({ navigate }: Props) {
                     <TouchableOpacity onPress={() => navigate(`/portals?agency=${encodeURIComponent(a.slug)}`)}>
                       <Text style={styles.linkText}>Open Full Agency Dossier →</Text>
                     </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {data.evidence_submissions && data.evidence_submissions.length > 0 && (
+              <View style={{ gap: 8 }}>
+                <Text style={[styles.sectionTitle, { color: '#4ade80' }]}>
+                  COMMUNITY FOIA, CALIBRATION &amp; DISMISSAL VAULT ({data.evidence_submissions.length})
+                </Text>
+                {data.evidence_submissions.map(sub => (
+                  <View key={sub.id} style={[styles.card, { borderColor: '#10b98155' }]}>
+                    <View style={styles.cardHead}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.cardTitle, { color: '#86efac' }]}>
+                          [{sub.record_type.replace(/_/g, ' ').toUpperCase()}] {sub.title}
+                        </Text>
+                        <Text style={styles.cardSub}>
+                          {[sub.city, sub.state].filter(Boolean).join(', ')}
+                          {sub.created_at ? ` · ${String(sub.created_at).slice(0, 10)}` : ''}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={styles.cardSub}>{sub.outcome_summary}</Text>
+                    {sub.source_url && (
+                      <TouchableOpacity onPress={() => Linking.openURL(sub.source_url!)}>
+                        <Text style={styles.linkText}>View Linked Record ↗</Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
                 ))}
               </View>

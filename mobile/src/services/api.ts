@@ -233,6 +233,7 @@ export interface CameraAgencyTransparency {
   federal_awards?: FederalAwardRecord[];
   foia_requests?: AgencyFoiaRequestRecord[];
   court_cases?: AgencyCourtCaseRecord[];
+  evidence_submissions?: EvidenceSubmissionRecord[];
 }
 
 export async function fetchCameraAgency(cameraId: number): Promise<CameraAgencyTransparency | null> {
@@ -564,6 +565,7 @@ export interface AgencyPortalDetail extends AgencyPortalSummaryItem {
   court_cases?: AgencyCourtCaseRecord[];
   history?: AgencyPortalSnapshot[];
   diffs?: AgencyPortalDiff[];
+  evidence_submissions?: EvidenceSubmissionRecord[];
 }
 
 export interface CivicFeedSummary {
@@ -585,6 +587,7 @@ export interface CivicFeedResponse {
   federal_awards?: FederalAwardRecord[];
   foia_requests?: AgencyFoiaRequestRecord[];
   court_cases?: AgencyCourtCaseRecord[];
+  evidence_submissions?: EvidenceSubmissionRecord[];
 }
 
 export async function fetchCivicFeed(params: {
@@ -822,10 +825,12 @@ export interface EvidenceLookupResponse {
     incidents_count: number;
     foia_releases_count: number;
     contracts_count: number;
+    evidence_submissions_count?: number;
   };
   cameras: EvidenceCameraRecord[];
   agencies: EvidenceAgencySummary[];
   enforcement_programs: EnforcementProgramRecord[];
+  evidence_submissions?: EvidenceSubmissionRecord[];
   actions: AgencyActionRecord[];
   contracts: AgencyContractRecord[];
   incidents: AgencyIncidentRecord[];
@@ -911,6 +916,45 @@ export async function verifyCamera(
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err?.detail || `Verification failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export interface EvidenceSubmissionRecord {
+  id: number;
+  camera_id?: number | null;
+  agency_slug?: string | null;
+  state?: string | null;
+  city?: string | null;
+  lat?: number | null;
+  lon?: number | null;
+  record_type: 'foia_response' | 'calibration_log' | 'ticket_dismissed' | 'signage_audit';
+  title: string;
+  outcome_summary: string;
+  source_url?: string | null;
+  created_at?: string;
+}
+
+export async function submitEvidenceRecord(payload: {
+  camera_id?: number;
+  agency_slug?: string;
+  state?: string;
+  city?: string;
+  lat?: number;
+  lon?: number;
+  record_type: 'foia_response' | 'calibration_log' | 'ticket_dismissed' | 'signage_audit';
+  title: string;
+  outcome_summary: string;
+  source_url?: string;
+}): Promise<{ status: string; submission: EvidenceSubmissionRecord; message: string }> {
+  const res = await fetch(`${API_BASE}/evidence/submissions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.detail || `Submission failed (${res.status})`);
   }
   return res.json();
 }

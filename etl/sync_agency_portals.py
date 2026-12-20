@@ -243,7 +243,7 @@ def main() -> None:
     # Ensure schemas exist before sync
     root_dir = Path(__file__).resolve().parent.parent
     cur.execute("SET statement_timeout = '10min'")
-    for sql_rel in ("db/agency_portals.sql", "db/legal_pro.sql", "db/portal_diffs.sql"):
+    for sql_rel in ("db/agency_portals.sql", "db/legal_pro.sql", "db/portal_diffs.sql", "db/watchlist_alerts.sql"):
         sql_file = root_dir / sql_rel
         if sql_file.exists():
             cur.execute(sql_file.read_text(encoding="utf-8"))
@@ -407,6 +407,7 @@ def main() -> None:
         """
         execute_values(cur, diff_sql, diffs_to_insert, page_size=200)
 
+    alert_stats = dispatch_watchlist_alerts(cur, snapshot_date)
     conn.commit()
     conn.close()
 
@@ -420,6 +421,159 @@ def main() -> None:
     )
     if by_type:
         print("Diff breakdown:", json.dumps(by_type, sort_keys=True))
+    print(f"Watchlist alert dispatch: {json.dumps(alert_stats, sort_keys=True)}")
+
+
+def dispatch_watchlist_alerts(cur, snapshot_date: dt.date) -> dict[str, int]:
+    """Match newly detected diffs against `legal_monitor_requests` and deliver or queue email digests."""
+    cur.execute(
+        """
+        WITH matched AS (
+            SELECT DISTINCT
+                r.id AS request_id,
+                r.email,
+                r.organization,
+                r.request_kind,
+                r.target_label,
+                d.id AS diff_id,
+                d.slug,
+                d.agency_name,
+                d.state,
+                d.severity,
+                d.summary
+            FROM legal_monitor_requests r
+            JOIN agency_portal_diffs d
+              ON d.snapshot_date = %s
+            WHERE r.email IS NOT NULL
+              AND TRIM(r.email) <> ''
+              AND (
+                (r.request_kind = 'agency_alert' AND r.target_slug = d.slug)
+                OR (
+                  r.request_kind = 'corridor_alert'
+                  AND r.lat IS NOT NULL AND r.lon IS NOT NULL
+                  AND EXISTS (
+                    SELECT 1
+                    FROM camera_agency ca
+                    JOIN cameras c ON c.id = ca.camera_id
+                    WHERE ca.agency_slug = d.slug
+                      AND ST_DWithin(
+                        c.geom,
+                        ST_SetSRID(ST_MakePoint(r.lon, r.lat), 4326)::geography,
+                        LEAST(COALESCE(r.radius_m, 1600), 16000)
+                      )
+                  )
+                )
+              )
+              AND NOT EXISTS (
+                SELECT 1
+                FROM watchlist_alert_deliveries w
+                WHERE w.request_id = r.id AND w.diff_id = d.id
+              )
+        )
+        SELECT * FROM matched
+        ORDER BY email, CASE severity WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, diff_id
+        """,
+        (snapshot_date,),
+    )
+    rows = cur.fetchall()
+    if not rows:
+        return {"subscribers": 0, "matches": 0, "sent": 0, "queued": 0}
+
+    grouped: dict[str, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(row["email"].strip().lower(), []).append(row)
+
+    resend_key = os.getenv("RESEND_API_KEY")
+    webhook_url = os.getenv("ALERT_WEBHOOK_URL")
+    deliveries: list[tuple] = []
+    sent_cnt = 0
+    queued_cnt = 0
+
+    for recipient, items in grouped.items():
+        lines = [
+            f"Fourth Route Automated Watchlist Alert ({snapshot_date.isoformat()})",
+            "",
+            f"{len(items)} transparency portal update(s) matched your monitored agency/corridor watchlist:",
+            "",
+        ]
+        for it in items:
+            loc = f" ({it['state']})" if it.get("state") else ""
+            lines.append(
+                f"- [{it['severity'].upper()}] {it['agency_name']}{loc}: {it['summary']}\n"
+                f"  Dossier: https://fourthroute.org/portals?agency={it['slug']}"
+            )
+        lines.extend([
+            "",
+            "—",
+            "Fourth Route · https://fourthroute.org · Informational records archive (not legal advice).",
+        ])
+        body_text = "\n".join(lines)
+        subject = (
+            f"Fourth Route Watchlist Alert: {items[0]['agency_name']} "
+            f"({len(items)} change{'s' if len(items) != 1 else ''})"
+        )
+
+        status = "queued_no_mailer"
+        channel = "none"
+        if resend_key:
+            channel = "resend"
+            try:
+                resp = requests.post(
+                    "https://api.resend.com/emails",
+                    headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+                    json={
+                        "from": "Fourth Route Alerts <alerts@fourthroute.org>",
+                        "to": [recipient],
+                        "subject": subject,
+                        "text": body_text,
+                    },
+                    timeout=10,
+                )
+                status = "sent" if resp.ok else f"failed_{resp.status_code}"
+            except Exception:
+                status = "failed_exception"
+
+        if status == "sent":
+            sent_cnt += len(items)
+        else:
+            queued_cnt += len(items)
+
+        for it in items:
+            deliveries.append((it["request_id"], it["diff_id"], channel, status))
+
+    execute_values(
+        cur,
+        """
+        INSERT INTO watchlist_alert_deliveries (request_id, diff_id, delivery_channel, delivery_status)
+        VALUES %s
+        ON CONFLICT (request_id, diff_id) DO NOTHING
+        """,
+        deliveries,
+        page_size=200,
+    )
+
+    if webhook_url:
+        try:
+            requests.post(
+                webhook_url,
+                json={
+                    "text": (
+                        f"📬 Watchlist Alert Digest ({snapshot_date.isoformat()}): "
+                        f"{len(rows)} matched change(s) across {len(grouped)} subscriber(s) "
+                        f"(sent={sent_cnt}, queued={queued_cnt})"
+                    )
+                },
+                timeout=5,
+            )
+        except Exception:
+            pass
+
+    return {
+        "subscribers": len(grouped),
+        "matches": len(rows),
+        "sent": sent_cnt,
+        "queued": queued_cnt,
+    }
 
 
 if __name__ == "__main__":

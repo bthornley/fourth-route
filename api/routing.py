@@ -86,6 +86,7 @@ def build_route_request(
     rings: list[list[list[float]]],
     costing: str = "auto",
     use_highways: float = 0.5,
+    alternates: int = 0,
 ) -> dict:
     """
     Build a Valhalla /route JSON payload with camera exclusion rings.
@@ -96,6 +97,7 @@ def build_route_request(
         rings: exclusion rings from camera_exclusion_ring()
         costing: Valhalla costing model ('auto', 'bicycle', 'pedestrian')
         use_highways: 0=avoid freeways entirely, 0.5=neutral, 1=prefer.
+        alternates: number of alternate corridors to request on the seed pass.
     """
     payload: dict[str, Any] = {
         "locations": [
@@ -116,7 +118,20 @@ def build_route_request(
     }
     if rings:
         payload["exclude_polygons"] = rings
+    if alternates > 0 and not rings:
+        payload["alternates"] = alternates
     return payload
+
+
+def _extract_route_variants(resp_json: dict) -> list[dict]:
+    """Flatten Valhalla's primary `trip` plus any `alternates` into standalone route dicts."""
+    variants: list[dict] = []
+    if resp_json.get("trip"):
+        variants.append({"trip": resp_json["trip"]})
+    for alt in resp_json.get("alternates") or []:
+        if isinstance(alt, dict) and alt.get("trip"):
+            variants.append({"trip": alt["trip"]})
+    return variants or [resp_json]
 
 
 def _post_route(payload: dict) -> dict:
@@ -176,12 +191,25 @@ def find_privacy_route(
         consider(route, cams)
 
     excluded: dict[Any, list[list[float]]] = {}
-    current = _post_route(build_route_request(origin, destination, [], costing, use_highways))
+    seed_resp = _post_route(build_route_request(origin, destination, [], costing, use_highways, alternates=2))
+    variants = _extract_route_variants(seed_resp)
+    current = variants[0]
+    current_cams = cameras_near_route(current)
+    consider(current, current_cams)
+    for alt in variants[1:]:
+        alt_cams = cameras_near_route(alt)
+        consider(alt, alt_cams)
+        if len(alt_cams) < len(current_cams) or (
+            len(alt_cams) == len(current_cams) and _route_time(alt) < _route_time(current)
+        ):
+            current, current_cams = alt, alt_cams
+
     iterations, stop_reason = 1, "max_iterations"
 
     while True:
-        cams = cameras_near_route(current)
-        consider(current, cams)
+        cams = current_cams if iterations == 1 else cameras_near_route(current)
+        if iterations > 1:
+            consider(current, cams)
 
         new = [c for c in cams if c["id"] not in excluded and c["endpoint_dist_m"] > ENDPOINT_GUARD_M]
         if not cams:
