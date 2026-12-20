@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""
+Sync live Flock Safety transparency portal disclosures from Eyes on Flock's
+public CC BY-SA 4.0 feed (https://eyesonflock.com/api/v1/data), append dated
+snapshots to `agency_portals_history`, and compute policy/sharing/takedown
+diffs into `agency_portal_diffs`.
+
+Usage:
+    DATABASE_URL=postgres://... python etl/sync_agency_portals.py [--json-file PATH]
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+from pathlib import Path
+
+import psycopg2
+from psycopg2.extras import RealDictCursor, execute_values
+import requests
+
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv(*_args, **_kwargs):
+        return False
+
+sys.path.insert(0, os.path.dirname(__file__))
+from load_agency_portals import CITY_ALIASES, derive_agency_name, parse_timestamp
+
+EOF_DATA_URL = os.getenv("EYESONFLOCK_DATA_URL", "https://eyesonflock.com/api/v1/data")
+MIN_SAFE_PORTAL_COUNT = 1000
+
+
+def fetch_portals_payload(json_file: str | None = None) -> dict:
+    """Download the latest Eyes on Flock JSON payload or read from a local snapshot file."""
+    if json_file:
+        with open(json_file, "r", encoding="utf-8") as f:
+            return json.load(f)
+
+    resp = requests.get(
+        EOF_DATA_URL,
+        timeout=60,
+        headers={
+            "User-Agent": "FourthRoute-Sync/1.0 (https://fourthroute.org; CC-BY-SA-4.0)",
+            "Accept": "application/json",
+        },
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def normalize_portal_row(p: dict, snapshot_dt: dt.datetime) -> tuple | None:
+    """Normalize a raw portal JSON object into an `agency_portals` tuple."""
+    slug = (p.get("slug") or "").strip()
+    if not slug:
+        return None
+
+    st = (p.get("state") or "").strip().upper()
+    raw_city = p.get("city")
+    city = CITY_ALIASES.get(st, {}).get(raw_city.lower() if raw_city else "", raw_city)
+    county = p.get("county")
+    atype = (p.get("type") or "PD").strip().upper()
+    agency_name = derive_agency_name({**p, "city": city})
+    portal_url = p.get("portal_url") or f"https://transparency.flocksafety.com/{slug}"
+
+    return (
+        slug,
+        portal_url,
+        agency_name,
+        city,
+        county,
+        st,
+        atype,
+        p.get("population"),
+        p.get("total_cameras"),
+        p.get("total_searches"),
+        p.get("data_retention"),
+        p.get("vehicles_captured"),
+        p.get("hotlist_hits"),
+        p.get("hotlist_hit_rate"),
+        p.get("organization_count"),
+        json.dumps(p.get("organizations_shared_with") or []),
+        p.get("receiving_organization_count"),
+        json.dumps(p.get("organizations_received_from") or []),
+        p.get("prohibited_uses"),
+        p.get("public_search_audit", False),
+        parse_timestamp(p.get("data_last_updated")),
+        snapshot_dt,
+    )
+
+
+def compute_portal_diffs(
+    prev: dict | None,
+    curr_raw: dict,
+    curr_row: tuple,
+    snapshot_date: dt.date,
+) -> list[tuple]:
+    """Compare previous `agency_portals` row against incoming live record and emit diffs."""
+    slug, _, agency_name, _, _, st, *_ = curr_row
+    cams = curr_row[8]
+    retention = curr_row[10]
+    org_count = curr_row[14]
+    audit = curr_row[19]
+
+    diffs: list[tuple] = []
+    if prev is None:
+        orgs_num = org_count or 0
+        sev = "medium" if (orgs_num >= 25 or audit is False) else "info"
+        summary = f"Newly indexed transparency portal ({cams or 0} cameras, {orgs_num} shared partners"
+        if retention:
+            summary += f", {retention}d retention"
+        if audit is False:
+            summary += ", search audit disabled"
+        summary += ")"
+        diffs.append((
+            slug, agency_name, st, snapshot_date, None,
+            "new_portal", sev, summary, "slug", None, slug, float(orgs_num),
+        ))
+        return diffs
+
+    prev_date = prev["snapshot_date"].date() if hasattr(prev.get("snapshot_date"), "date") else prev.get("snapshot_date")
+
+    if prev.get("portal_status") == "offline":
+        diffs.append((
+            slug, agency_name, st, snapshot_date, prev_date,
+            "portal_restored", "info",
+            "Transparency portal came back online in latest public index",
+            "portal_status", "offline", "active", 1.0,
+        ))
+
+    # 1. Public search audit log toggle
+    old_audit = prev.get("public_search_audit")
+    if old_audit is not None and audit is not None and bool(old_audit) != bool(audit):
+        sev = "high" if not audit else "info"
+        summary = (
+            "Public search audit log disabled (was enabled)"
+            if not audit
+            else "Public search audit log enabled (was disabled)"
+        )
+        diffs.append((
+            slug, agency_name, st, snapshot_date, prev_date,
+            "audit_changed", sev, summary, "public_search_audit",
+            str(bool(old_audit)), str(bool(audit)), -1.0 if not audit else 1.0,
+        ))
+
+    # 2. Retention days change
+    old_ret = prev.get("data_retention")
+    if old_ret is not None and retention is not None and int(old_ret) != int(retention):
+        delta_ret = int(retention) - int(old_ret)
+        if abs(delta_ret) >= 1:
+            if delta_ret > 0 and (int(retention) >= 365 or delta_ret >= 60):
+                sev = "high"
+            elif delta_ret > 0:
+                sev = "medium"
+            else:
+                sev = "info"
+            direction = f"+{delta_ret}d" if delta_ret > 0 else f"{delta_ret}d"
+            diffs.append((
+                slug, agency_name, st, snapshot_date, prev_date,
+                "retention_changed", sev,
+                f"Retention window changed from {old_ret}d to {retention}d ({direction})",
+                "data_retention", str(old_ret), str(retention), float(delta_ret),
+            ))
+
+    # 3. External sharing organizations growth / reduction
+    old_orgs = prev.get("organization_count")
+    if old_orgs is not None and org_count is not None:
+        delta_orgs = int(org_count) - int(old_orgs)
+        pct = abs(delta_orgs) / max(1, int(old_orgs))
+        if abs(delta_orgs) >= 5 or (abs(delta_orgs) >= 3 and pct >= 0.20):
+            if delta_orgs >= 20:
+                sev = "high"
+            elif delta_orgs > 0:
+                sev = "medium"
+            else:
+                sev = "info"
+            sign = "+" if delta_orgs > 0 else ""
+            diffs.append((
+                slug, agency_name, st, snapshot_date, prev_date,
+                "sharing_spike", sev,
+                f"Shared partner agencies changed {old_orgs} → {org_count} ({sign}{delta_orgs})",
+                "organization_count", str(old_orgs), str(org_count), float(delta_orgs),
+            ))
+
+    # 4. Camera fleet expansion / reduction
+    old_cams = prev.get("total_cameras")
+    if old_cams is not None and cams is not None:
+        delta_cams = int(cams) - int(old_cams)
+        if abs(delta_cams) >= 2:
+            sev = "medium" if delta_cams > 0 else "info"
+            sign = "+" if delta_cams > 0 else ""
+            diffs.append((
+                slug, agency_name, st, snapshot_date, prev_date,
+                "cameras_changed", sev,
+                f"Portal camera count changed {old_cams} → {cams} ({sign}{delta_cams})",
+                "total_cameras", str(old_cams), str(cams), float(delta_cams),
+            ))
+
+    return diffs
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Sync live Eyes on Flock transparency portals and log diffs.")
+    parser.add_argument("--json-file", help="Optional local JSON file instead of live API fetch")
+    args = parser.parse_args()
+
+    load_dotenv()
+    db_url = os.environ.get("DATABASE_URL")
+    if not db_url:
+        print("Error: DATABASE_URL environment variable is required", file=sys.stderr)
+        sys.exit(1)
+    if db_url.startswith("postgres://"):
+        db_url = db_url.replace("postgres://", "postgresql://", 1)
+
+    payload = fetch_portals_payload(args.json_file)
+    portals = payload.get("portals", [])
+    raw_snap = payload.get("snapshot_date")
+    if isinstance(raw_snap, dict) and "$date" in raw_snap:
+        snap_iso = raw_snap["$date"]
+        snapshot_dt = dt.datetime.fromisoformat(snap_iso.replace("Z", "+00:00"))
+    elif isinstance(raw_snap, str) and raw_snap:
+        snapshot_dt = dt.datetime.fromisoformat(raw_snap.replace("Z", "+00:00"))
+    else:
+        snapshot_dt = dt.datetime.now(dt.timezone.utc)
+    snapshot_date = snapshot_dt.date()
+
+    print(f"Fetched {len(portals)} portal records (snapshot_date={snapshot_date.isoformat()})")
+    if len(portals) < MIN_SAFE_PORTAL_COUNT and not args.json_file:
+        print(
+            f"Aborting portal takedown/diff pass: fetched only {len(portals)} portals (< {MIN_SAFE_PORTAL_COUNT}).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    conn = psycopg2.connect(db_url)
+    conn.autocommit = False
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+
+    # Ensure schemas exist before sync
+    root_dir = Path(__file__).resolve().parent.parent
+    cur.execute("SET statement_timeout = '10min'")
+    for sql_rel in ("db/agency_portals.sql", "db/legal_pro.sql", "db/portal_diffs.sql"):
+        sql_file = root_dir / sql_rel
+        if sql_file.exists():
+            cur.execute(sql_file.read_text(encoding="utf-8"))
+    conn.commit()
+
+    # Load existing baseline for diff computation
+    cur.execute(
+        """
+        SELECT slug, agency_name, state, total_cameras, total_searches,
+               data_retention, organization_count, receiving_organization_count,
+               public_search_audit, snapshot_date, portal_status, missed_syncs
+        FROM agency_portals
+        """
+    )
+    existing = {row["slug"]: row for row in cur.fetchall()}
+
+    normalized_rows = []
+    diffs_to_insert: list[tuple] = []
+    seen_slugs: set[str] = set()
+
+    for raw in portals:
+        row = normalize_portal_row(raw, snapshot_dt)
+        if not row:
+            continue
+        slug = row[0]
+        if slug in seen_slugs:
+            continue
+        seen_slugs.add(slug)
+        normalized_rows.append(row)
+        diffs_to_insert.extend(compute_portal_diffs(existing.get(slug), raw, row, snapshot_date))
+
+    # Upsert current portals
+    upsert_sql = """
+    INSERT INTO agency_portals (
+        slug, portal_url, agency_name, city, county, state, agency_type,
+        population, total_cameras, total_searches, data_retention,
+        vehicles_captured, hotlist_hits, hotlist_hit_rate,
+        organization_count, organizations_shared_with,
+        receiving_organization_count, organizations_received_from,
+        prohibited_uses, public_search_audit, data_last_updated,
+        snapshot_date, portal_status, missed_syncs, updated_at
+    ) VALUES %s
+    ON CONFLICT (slug) DO UPDATE SET
+        portal_url = EXCLUDED.portal_url,
+        agency_name = EXCLUDED.agency_name,
+        city = EXCLUDED.city,
+        county = EXCLUDED.county,
+        state = EXCLUDED.state,
+        agency_type = EXCLUDED.agency_type,
+        population = EXCLUDED.population,
+        total_cameras = EXCLUDED.total_cameras,
+        total_searches = EXCLUDED.total_searches,
+        data_retention = EXCLUDED.data_retention,
+        vehicles_captured = EXCLUDED.vehicles_captured,
+        hotlist_hits = EXCLUDED.hotlist_hits,
+        hotlist_hit_rate = EXCLUDED.hotlist_hit_rate,
+        organization_count = EXCLUDED.organization_count,
+        organizations_shared_with = EXCLUDED.organizations_shared_with,
+        receiving_organization_count = EXCLUDED.receiving_organization_count,
+        organizations_received_from = EXCLUDED.organizations_received_from,
+        prohibited_uses = EXCLUDED.prohibited_uses,
+        public_search_audit = EXCLUDED.public_search_audit,
+        data_last_updated = EXCLUDED.data_last_updated,
+        snapshot_date = EXCLUDED.snapshot_date,
+        portal_status = 'active',
+        missed_syncs = 0,
+        updated_at = now();
+    """
+    template = """(
+        %s, %s, %s, %s, %s, %s, %s,
+        %s, %s, %s, %s,
+        %s, %s, %s,
+        %s, %s::jsonb,
+        %s, %s::jsonb,
+        %s, %s, %s,
+        %s, 'active', 0, now()
+    )"""
+    execute_values(cur, upsert_sql, normalized_rows, template=template, page_size=200)
+
+    # Append dated snapshots to longitudinal history table
+    history_rows = [
+        (
+            r[0],
+            snapshot_date,
+            r[8], r[10], r[14], r[16], r[19], r[9], r[11], r[15],
+        )
+        for r in normalized_rows
+    ]
+    history_sql = """
+    INSERT INTO agency_portals_history (
+        slug, snapshot_date, total_cameras, data_retention,
+        organization_count, receiving_organization_count,
+        public_search_audit, total_searches, vehicles_captured,
+        organizations_shared_with
+    ) VALUES %s
+    ON CONFLICT (slug, snapshot_date) DO UPDATE SET
+        total_cameras = EXCLUDED.total_cameras,
+        data_retention = EXCLUDED.data_retention,
+        organization_count = EXCLUDED.organization_count,
+        receiving_organization_count = EXCLUDED.receiving_organization_count,
+        public_search_audit = EXCLUDED.public_search_audit,
+        total_searches = EXCLUDED.total_searches,
+        vehicles_captured = EXCLUDED.vehicles_captured,
+        organizations_shared_with = EXCLUDED.organizations_shared_with,
+        recorded_at = now();
+    """
+    execute_values(
+        cur,
+        history_sql,
+        history_rows,
+        template="(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)",
+        page_size=200,
+    )
+
+    # Detect portals that disappeared from upstream index
+    missing_slugs = [slug for slug in existing.keys() if slug not in seen_slugs]
+    if missing_slugs and len(portals) >= MIN_SAFE_PORTAL_COUNT:
+        for mslug in missing_slugs:
+            prev = existing[mslug]
+            prev_date = prev["snapshot_date"].date() if hasattr(prev.get("snapshot_date"), "date") else prev.get("snapshot_date")
+            if prev.get("portal_status") != "offline":
+                diffs_to_insert.append((
+                    mslug,
+                    prev["agency_name"],
+                    prev.get("state"),
+                    snapshot_date,
+                    prev_date,
+                    "portal_offline",
+                    "high",
+                    "Previously published transparency portal no longer present in live public index",
+                    "portal_status",
+                    "active",
+                    "offline",
+                    -1.0,
+                ))
+        cur.execute(
+            """
+            UPDATE agency_portals
+            SET portal_status = 'offline',
+                missed_syncs = COALESCE(missed_syncs, 0) + 1,
+                updated_at = now()
+            WHERE slug = ANY(%s)
+            """,
+            (missing_slugs,),
+        )
+
+    if diffs_to_insert:
+        diff_sql = """
+        INSERT INTO agency_portal_diffs (
+            slug, agency_name, state, snapshot_date, previous_snapshot_date,
+            change_type, severity, summary, field_name, old_value, new_value,
+            delta_numeric
+        ) VALUES %s
+        ON CONFLICT (slug, snapshot_date, change_type) DO UPDATE SET
+            severity = EXCLUDED.severity,
+            summary = EXCLUDED.summary,
+            old_value = EXCLUDED.old_value,
+            new_value = EXCLUDED.new_value,
+            delta_numeric = EXCLUDED.delta_numeric,
+            detected_at = now();
+        """
+        execute_values(cur, diff_sql, diffs_to_insert, page_size=200)
+
+    conn.commit()
+    conn.close()
+
+    by_type: dict[str, int] = {}
+    for d in diffs_to_insert:
+        by_type[d[5]] = by_type.get(d[5], 0) + 1
+
+    print(
+        f"Portal sync complete: {len(normalized_rows)} active portals stored, "
+        f"{len(missing_slugs)} marked offline, {len(diffs_to_insert)} diffs logged."
+    )
+    if by_type:
+        print("Diff breakdown:", json.dumps(by_type, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

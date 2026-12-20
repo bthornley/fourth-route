@@ -213,6 +213,13 @@ export interface CameraAgencyTransparency {
   portal_last_updated?: string;
   has_verified_portal: boolean;
   data_attribution: string;
+  direction?: number | null;
+  facing_direction?: string | null;
+  confidence?: number | null;
+  verified_at?: string | null;
+  verification_count?: number;
+  removal_votes?: number;
+  last_verified_status?: string | null;
   notes?: string | null;
   enforcement_rule?: string | null;
   fine_range?: string | null;
@@ -526,6 +533,25 @@ export interface AgencyPortalSnapshot {
   recorded_at?: string | null;
 }
 
+export interface AgencyPortalDiff {
+  id: number;
+  slug?: string;
+  agency_name?: string;
+  state?: string | null;
+  snapshot_date: string;
+  previous_snapshot_date?: string | null;
+  change_type: string;
+  severity: 'high' | 'medium' | 'info';
+  summary: string;
+  field_name?: string | null;
+  old_value?: string | null;
+  new_value?: string | null;
+  delta_numeric?: number | null;
+  detected_at?: string | null;
+  portal_url?: string | null;
+  portal_status?: string | null;
+}
+
 export interface AgencyPortalDetail extends AgencyPortalSummaryItem {
   organizations_shared_with?: string[];
   organizations_received_from?: string[];
@@ -537,6 +563,7 @@ export interface AgencyPortalDetail extends AgencyPortalSummaryItem {
   foia_requests?: AgencyFoiaRequestRecord[];
   court_cases?: AgencyCourtCaseRecord[];
   history?: AgencyPortalSnapshot[];
+  diffs?: AgencyPortalDiff[];
 }
 
 export interface CivicFeedSummary {
@@ -829,6 +856,63 @@ export interface ProInterestPayload {
   radius_m?: number;
   incident_date?: string;
   notes?: string;
+}
+
+export interface PortalChangesResponse {
+  summary: {
+    total_changes: number;
+    high_severity: number;
+    offline_portals: number;
+    sharing_spikes: number;
+    new_portals: number;
+    latest_snapshot?: string | null;
+  };
+  changes: AgencyPortalDiff[];
+}
+
+export async function fetchPortalChanges(params: {
+  state?: string;
+  changeType?: string;
+  severity?: string;
+  limit?: number;
+} = {}): Promise<PortalChangesResponse> {
+  const qs = new URLSearchParams();
+  if (params.state) qs.set('state', params.state);
+  if (params.changeType) qs.set('change_type', params.changeType);
+  if (params.severity) qs.set('severity', params.severity);
+  if (params.limit) qs.set('limit', String(params.limit));
+  const res = await fetch(`${API_BASE}/portals/changes?${qs.toString()}`);
+  if (!res.ok) throw new Error(`Portal changes fetch failed (${res.status})`);
+  return res.json();
+}
+
+export interface CameraVerifyResponse {
+  status: 'recorded' | 'already_verified';
+  camera_id: number;
+  verification_count: number;
+  removal_votes: number;
+  last_verified_status?: string | null;
+  confidence: number;
+  direction?: number | null;
+  facing_direction?: string | null;
+  verified_at?: string | null;
+  message: string;
+}
+
+export async function verifyCamera(
+  cameraId: number,
+  payload: { status: 'still_active' | 'removed' | 'blocked'; facing_direction?: string; mount_type?: string },
+): Promise<CameraVerifyResponse> {
+  const res = await fetch(`${API_BASE}/cameras/${cameraId}/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.detail || `Verification failed (${res.status})`);
+  }
+  return res.json();
 }
 
 export async function submitProInterest(

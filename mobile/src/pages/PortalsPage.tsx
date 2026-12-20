@@ -19,6 +19,7 @@ import {
   fetchEnforcementFeed,
   fetchComplianceFeed,
   fetchRetailFeed,
+  fetchPortalChanges,
   AgencyPortalSummaryItem,
   AgencyPortalDetail,
   AgencyDirectorySummary,
@@ -30,6 +31,7 @@ import {
   EnforcementProgramRecord,
   ComplianceFeedResponse,
   RetailFeedResponse,
+  PortalChangesResponse,
 } from '../services/api';
 import { PageHeader } from '../components/PageHeader';
 import { ProMonitorForm } from '../components/ProMonitorForm';
@@ -176,7 +178,7 @@ function StateDropdown({
   return null;
 }
 
-type PortalsTabKey = 'portals' | 'enforcement' | 'compliance' | 'retail' | 'civic';
+type PortalsTabKey = 'portals' | 'changes' | 'enforcement' | 'compliance' | 'retail' | 'civic';
 
 function readUrlParams(): {
   tab: PortalsTabKey;
@@ -206,13 +208,15 @@ function readUrlParams(): {
   const tab: PortalsTabKey =
     rawTab === 'civic'
       ? 'civic'
-      : rawTab === 'enforcement'
-        ? 'enforcement'
-        : rawTab === 'compliance'
-          ? 'compliance'
-          : rawTab === 'retail'
-            ? 'retail'
-            : 'portals';
+      : rawTab === 'changes'
+        ? 'changes'
+        : rawTab === 'enforcement'
+          ? 'enforcement'
+          : rawTab === 'compliance'
+            ? 'compliance'
+            : rawTab === 'retail'
+              ? 'retail'
+              : 'portals';
   return {
     tab,
     state: (sp.get('state') || '').toUpperCase().slice(0, 2),
@@ -261,6 +265,11 @@ export function PortalsPage({ navigate, navSearch }: Props) {
   const [retailLoading, setRetailLoading] = useState<boolean>(false);
   const [retailError, setRetailError] = useState<string | null>(null);
   const [openRetailNoticeKey, setOpenRetailNoticeKey] = useState<string | null>(null);
+
+  const [changesFeed, setChangesFeed] = useState<PortalChangesResponse | null>(null);
+  const [changesLoading, setChangesLoading] = useState<boolean>(false);
+  const [changesError, setChangesError] = useState<string | null>(null);
+  const [changeSeverityFilter, setChangeSeverityFilter] = useState<'all' | 'high' | 'medium'>('all');
 
   const [selectedSlug, setSelectedSlug] = useState<string>(initial.agency);
   const [detail, setDetail] = useState<AgencyPortalDetail | null>(null);
@@ -384,6 +393,29 @@ export function PortalsPage({ navigate, navSearch }: Props) {
       loadRetail();
     }
   }, [activeTab, loadRetail]);
+
+  const loadChanges = useCallback(async () => {
+    setChangesLoading(true);
+    setChangesError(null);
+    try {
+      const res = await fetchPortalChanges({
+        state: stateFilter || undefined,
+        severity: changeSeverityFilter === 'all' ? undefined : changeSeverityFilter,
+        limit: 80,
+      });
+      setChangesFeed(res);
+    } catch (e: any) {
+      setChangesError(e?.message || 'Unable to load portal policy changes right now.');
+    } finally {
+      setChangesLoading(false);
+    }
+  }, [stateFilter, changeSeverityFilter]);
+
+  useEffect(() => {
+    if (activeTab === 'changes') {
+      loadChanges();
+    }
+  }, [activeTab, loadChanges]);
 
   // Fetch initial/filtered directory
   const loadDirectory = useCallback(async () => {
@@ -522,6 +554,19 @@ export function PortalsPage({ navigate, navSearch }: Props) {
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
+            style={[styles.modeTabBtn, activeTab === 'changes' && styles.modeTabBtnActive]}
+            onPress={() => {
+              setActiveTab('changes');
+              try {
+                track('portal_changes_tab_opened');
+              } catch {}
+            }}
+          >
+            <Text style={[styles.modeTabText, activeTab === 'changes' && styles.modeTabTextActive]}>
+              🕒 Portal Changes
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
             style={[styles.modeTabBtn, activeTab === 'enforcement' && styles.modeTabBtnActive]}
             onPress={() => {
               setActiveTab('enforcement');
@@ -575,7 +620,141 @@ export function PortalsPage({ navigate, navSearch }: Props) {
           </TouchableOpacity>
         </View>
 
-        {activeTab === 'enforcement' ? (
+        {activeTab === 'changes' ? (
+          <View style={{ gap: 14 }}>
+            <View style={styles.controlsCard}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                <View style={{ flex: 1, minWidth: 220 }}>
+                  <Text style={[styles.controlLabel, { marginTop: 0 }]}>CHRONOLOGICAL PORTAL DIFF LOG</Text>
+                  <Text style={styles.policyText}>
+                    Automated snapshot comparisons across police transparency portals — catching silent portal removals, retention hikes, audit disables, and external sharing spikes.
+                  </Text>
+                </View>
+                <StateDropdown
+                  value={stateFilter}
+                  onChange={setStateFilter}
+                  allLabel="All States"
+                  options={statesList.map(st => ({ value: st.state, label: `${st.state} (${st.count})` }))}
+                />
+              </View>
+              <View style={[styles.auditRow, { marginTop: 10 }]}>
+                {(
+                  [
+                    ['all', 'All Logged Changes'],
+                    ['high', '🚨 High Severity'],
+                    ['medium', '📈 Medium Alerts'],
+                  ] as const
+                ).map(([key, label]) => {
+                  const active = changeSeverityFilter === key;
+                  return (
+                    <TouchableOpacity
+                      key={key}
+                      style={[styles.auditPill, active && styles.auditPillActive]}
+                      onPress={() => setChangeSeverityFilter(key)}
+                    >
+                      <Text style={[styles.auditPillText, active && styles.auditPillTextActive]}>{label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            {changesFeed?.summary && (
+              <View style={styles.kpiGrid}>
+                <View style={styles.kpiCard}>
+                  <Text style={styles.kpiValue}>{changesFeed.summary.total_changes}</Text>
+                  <Text style={styles.kpiLabel}>Logged Diffs</Text>
+                </View>
+                <View style={[styles.kpiCard, { borderColor: '#ef444455' }]}>
+                  <Text style={[styles.kpiValue, { color: '#f87171' }]}>{changesFeed.summary.high_severity}</Text>
+                  <Text style={styles.kpiLabel}>High Severity</Text>
+                </View>
+                <View style={[styles.kpiCard, { borderColor: '#f59e0b55' }]}>
+                  <Text style={[styles.kpiValue, { color: '#fbbf24' }]}>{changesFeed.summary.offline_portals}</Text>
+                  <Text style={styles.kpiLabel}>Offline / Pulled</Text>
+                </View>
+                <View style={[styles.kpiCard, { borderColor: '#3b82f655' }]}>
+                  <Text style={[styles.kpiValue, { color: '#60a5fa' }]}>{changesFeed.summary.sharing_spikes}</Text>
+                  <Text style={styles.kpiLabel}>Sharing Spikes</Text>
+                </View>
+                <View style={[styles.kpiCard, { borderColor: '#22c55e55' }]}>
+                  <Text style={[styles.kpiValue, { color: '#4ade80' }]}>{changesFeed.summary.new_portals}</Text>
+                  <Text style={styles.kpiLabel}>New Portals</Text>
+                </View>
+              </View>
+            )}
+
+            {changesLoading ? (
+              <View style={styles.loadingBox}>
+                <ActivityIndicator size="large" color="#38bdf8" />
+                <Text style={styles.loadingText}>Loading chronological portal changes…</Text>
+              </View>
+            ) : changesError ? (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>⚠️ {changesError}</Text>
+                <TouchableOpacity style={styles.retryBtn} onPress={loadChanges}>
+                  <Text style={styles.retryBtnText}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            ) : !changesFeed || changesFeed.changes.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <Text style={styles.emptyTitle}>No portal diffs matched your filter</Text>
+                <Text style={styles.emptySub}>Try switching back to All Logged Changes or All States.</Text>
+              </View>
+            ) : (
+              <View style={styles.list}>
+                {changesFeed.changes.map(diff => {
+                  const isHigh = diff.severity === 'high';
+                  const isMed = diff.severity === 'medium';
+                  return (
+                    <TouchableOpacity
+                      key={diff.id}
+                      style={[
+                        styles.agencyCard,
+                        isHigh && { borderColor: '#ef444466' },
+                        isMed && { borderColor: '#f59e0b55' },
+                      ]}
+                      activeOpacity={0.85}
+                      onPress={() => diff.slug && setSelectedSlug(diff.slug)}
+                    >
+                      <View style={styles.cardTopRow}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.agencyName}>
+                            {diff.agency_name || diff.slug}
+                            {diff.state ? ` (${diff.state})` : ''}
+                          </Text>
+                          <Text style={styles.agencyLoc}>
+                            Snapshot {String(diff.snapshot_date).slice(0, 10)}
+                            {diff.previous_snapshot_date ? ` vs ${String(diff.previous_snapshot_date).slice(0, 10)}` : ''}
+                            {' · '}
+                            {diff.change_type.replace(/_/g, ' ').toUpperCase()}
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.auditBadge,
+                            isHigh ? styles.auditBadgeWarn : styles.auditBadgeOk,
+                            isHigh && { borderColor: '#ef4444', backgroundColor: '#7f1d1d44' },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.auditBadgeText,
+                              { color: isHigh ? '#f87171' : isMed ? '#fbbf24' : '#38bdf8' },
+                            ]}
+                          >
+                            {diff.severity.toUpperCase()}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={styles.policyText}>{diff.summary}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        ) : activeTab === 'enforcement' ? (
           <View style={{ gap: 14 }}>
             <View style={styles.controlsCard}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
@@ -2169,6 +2348,19 @@ export function PortalsPage({ navigate, navSearch }: Props) {
                         {snap.data_retention ? `${snap.data_retention}d retention` : 'retention undisclosed'} ·{' '}
                         {snap.organization_count ?? '—'} partners · Search logs{' '}
                         {snap.public_search_audit ? 'Published' : 'HIDDEN'}
+                      </Text>
+                    ))}
+                  </View>
+                )}
+
+                {detail.diffs && detail.diffs.length > 0 && (
+                  <View style={[styles.policyBox, { borderColor: '#f59e0b55', gap: 6 }]}>
+                    <Text style={[styles.sectionMiniTitle, { color: '#fbbf24', marginBottom: 0 }]}>
+                      📈 RECORDED POLICY &amp; SHARING CHANGES ({detail.diffs.length})
+                    </Text>
+                    {detail.diffs.slice(0, 8).map(df => (
+                      <Text key={df.id} style={styles.policyText}>
+                        • [{String(df.snapshot_date).slice(0, 10)}] {df.summary}
                       </Text>
                     ))}
                   </View>

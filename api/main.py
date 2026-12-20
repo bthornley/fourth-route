@@ -7,6 +7,7 @@ import os
 import re
 import math
 import time
+import hashlib
 import logging
 from contextlib import asynccontextmanager
 from typing import Generator
@@ -15,7 +16,7 @@ import hmac
 import requests
 import psycopg2
 import psycopg2.extras
-from fastapi import FastAPI, HTTPException, Depends, Query, Header, BackgroundTasks
+from fastapi import FastAPI, HTTPException, Depends, Query, Header, BackgroundTasks, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 
@@ -89,6 +90,49 @@ def _ensure_lane_a_tables(conn) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_legal_monitor_kind_slug
                 ON legal_monitor_requests (request_kind, target_slug);
+
+            ALTER TABLE cameras ADD COLUMN IF NOT EXISTS verification_count integer NOT NULL DEFAULT 0;
+            ALTER TABLE cameras ADD COLUMN IF NOT EXISTS removal_votes integer NOT NULL DEFAULT 0;
+            ALTER TABLE cameras ADD COLUMN IF NOT EXISTS last_verified_status text;
+
+            CREATE TABLE IF NOT EXISTS camera_verifications (
+                id bigserial PRIMARY KEY,
+                camera_id integer NOT NULL REFERENCES cameras(id) ON DELETE CASCADE,
+                status text NOT NULL CHECK (status IN ('still_active', 'removed', 'blocked')),
+                facing_direction text,
+                mount_type text,
+                voter_hash text NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE INDEX IF NOT EXISTS idx_camera_verifications_cam_created
+                ON camera_verifications (camera_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_camera_verifications_dedup
+                ON camera_verifications (camera_id, voter_hash, created_at DESC);
+
+            ALTER TABLE agency_portals ADD COLUMN IF NOT EXISTS portal_status text NOT NULL DEFAULT 'active';
+            ALTER TABLE agency_portals ADD COLUMN IF NOT EXISTS missed_syncs integer NOT NULL DEFAULT 0;
+
+            CREATE TABLE IF NOT EXISTS agency_portal_diffs (
+                id bigserial PRIMARY KEY,
+                slug text NOT NULL,
+                agency_name text NOT NULL,
+                state text,
+                snapshot_date date NOT NULL,
+                previous_snapshot_date date,
+                change_type text NOT NULL,
+                severity text NOT NULL DEFAULT 'info' CHECK (severity IN ('high', 'medium', 'info')),
+                summary text NOT NULL,
+                field_name text,
+                old_value text,
+                new_value text,
+                delta_numeric double precision,
+                detected_at timestamptz NOT NULL DEFAULT now(),
+                UNIQUE (slug, snapshot_date, change_type)
+            );
+            CREATE INDEX IF NOT EXISTS idx_agency_portal_diffs_date_sev
+                ON agency_portal_diffs (snapshot_date DESC, severity, state);
+            CREATE INDEX IF NOT EXISTS idx_agency_portal_diffs_slug
+                ON agency_portal_diffs (slug, snapshot_date DESC);
             """
         )
         cur.execute("SELECT 1 FROM agency_portals_history LIMIT 1")
@@ -432,7 +476,16 @@ STATE_FIPS_TO_ABBR = {
     "54": "WV", "55": "WI", "56": "WY",
 }
 
-DIRECTION_DEGREES = {"NB": 0, "EB": 90, "SB": 180, "WB": 270}
+DIRECTION_DEGREES = {
+    "NB": 0, "N": 0,
+    "NE": 45,
+    "EB": 90, "E": 90,
+    "SE": 135,
+    "SB": 180, "S": 180,
+    "SW": 225,
+    "WB": 270, "W": 270,
+    "NW": 315,
+}
 
 
 def _clean_place(name: str | None) -> str | None:
@@ -578,7 +631,11 @@ def get_camera_agency(camera_id: int, db=Depends(get_db)):
             """
             SELECT COALESCE(camera_category, 'alpr') AS camera_category,
                    notes, enforcement_rule, fine_range, retention_summary,
-                   program_url, status_label, city AS cam_city, state AS cam_state
+                   program_url, status_label, city AS cam_city, state AS cam_state,
+                   direction, facing_direction, confidence, verified_at,
+                   COALESCE(verification_count, 0) AS verification_count,
+                   COALESCE(removal_votes, 0) AS removal_votes,
+                   last_verified_status
             FROM cameras
             WHERE id = %s
             """,
@@ -665,6 +722,13 @@ def get_camera_agency(camera_id: int, db=Depends(get_db)):
             result["retention_summary"] = cam_meta.get("retention_summary")
             result["program_url"] = cam_meta.get("program_url")
             result["status_label"] = cam_meta.get("status_label")
+            result["direction"] = cam_meta.get("direction")
+            result["facing_direction"] = cam_meta.get("facing_direction")
+            result["confidence"] = cam_meta.get("confidence")
+            result["verified_at"] = cam_meta.get("verified_at")
+            result["verification_count"] = cam_meta.get("verification_count", 0)
+            result["removal_votes"] = cam_meta.get("removal_votes", 0)
+            result["last_verified_status"] = cam_meta.get("last_verified_status")
             result["enforcement_program"] = enf_program
             result["data_attribution"] = "Municipal Open Data & OSM Enforcement Tags"
             return result
@@ -679,6 +743,13 @@ def get_camera_agency(camera_id: int, db=Depends(get_db)):
     result = dict(row)
     result["camera_category"] = "alpr"
     result["state"] = state_abbr
+    result["direction"] = cam_meta.get("direction")
+    result["facing_direction"] = cam_meta.get("facing_direction")
+    result["confidence"] = cam_meta.get("confidence")
+    result["verified_at"] = cam_meta.get("verified_at")
+    result["verification_count"] = cam_meta.get("verification_count", 0)
+    result["removal_votes"] = cam_meta.get("removal_votes", 0)
+    result["last_verified_status"] = cam_meta.get("last_verified_status")
     result["actions"] = actions
     result["contract"] = contract
     result["incidents"] = incidents
@@ -791,6 +862,7 @@ def get_agency(slug: str, db=Depends(get_db)):
             cur, row.get("slug"), row.get("state"), row.get("city"), row.get("county")
         )
         history_rows = []
+        diff_rows = []
         try:
             cur.execute(
                 """
@@ -805,6 +877,19 @@ def get_agency(slug: str, db=Depends(get_db)):
                 (slug,),
             )
             history_rows = cur.fetchall()
+            cur.execute(
+                """
+                SELECT id, snapshot_date, previous_snapshot_date, change_type,
+                       severity, summary, field_name, old_value, new_value,
+                       delta_numeric, detected_at
+                FROM agency_portal_diffs
+                WHERE slug = %s
+                ORDER BY snapshot_date DESC, id DESC
+                LIMIT 20
+                """,
+                (slug,),
+            )
+            diff_rows = cur.fetchall()
         except Exception:
             db.rollback()
     result = dict(row)
@@ -815,12 +900,13 @@ def get_agency(slug: str, db=Depends(get_db)):
     result["foia_requests"] = foia_requests
     result["court_cases"] = court_cases
     result["history"] = history_rows
+    result["diffs"] = diff_rows
     return result
 
 
 @app.get("/agencies/{slug}/history", tags=["Agencies"])
 def get_agency_history(slug: str, db=Depends(get_db)):
-    """Return historical transparency portal disclosure snapshots for an agency."""
+    """Return historical transparency portal disclosure snapshots & change diffs for an agency."""
     with db.cursor() as cur:
         cur.execute(
             """
@@ -835,7 +921,85 @@ def get_agency_history(slug: str, db=Depends(get_db)):
             (slug,),
         )
         snapshots = cur.fetchall()
-    return {"slug": slug, "snapshots": snapshots}
+        diffs = []
+        try:
+            cur.execute(
+                """
+                SELECT id, snapshot_date, previous_snapshot_date, change_type,
+                       severity, summary, field_name, old_value, new_value,
+                       delta_numeric, detected_at
+                FROM agency_portal_diffs
+                WHERE slug = %s
+                ORDER BY snapshot_date DESC, id DESC
+                LIMIT 60
+                """,
+                (slug,),
+            )
+            diffs = cur.fetchall()
+        except Exception:
+            db.rollback()
+    return {"slug": slug, "snapshots": snapshots, "diffs": diffs}
+
+
+@app.get("/portals/changes", tags=["Agencies"])
+def list_portal_changes(
+    state: str | None = Query(default=None, max_length=2),
+    change_type: str | None = Query(default=None, max_length=32),
+    severity: str | None = Query(default=None, max_length=16),
+    limit: int = Query(default=60, ge=1, le=200),
+    db=Depends(get_db),
+):
+    """Return chronological transparency portal policy/sharing/takedown diffs."""
+    where_parts = ["1=1"]
+    params: list = []
+    if state:
+        where_parts.append("d.state = %s")
+        params.append(state.upper())
+    if change_type:
+        where_parts.append("d.change_type = %s")
+        params.append(change_type)
+    if severity:
+        where_parts.append("d.severity = %s")
+        params.append(severity.lower())
+    where_sql = " AND ".join(where_parts)
+
+    with db.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT d.id, d.slug, d.agency_name, d.state, d.snapshot_date,
+                   d.previous_snapshot_date, d.change_type, d.severity,
+                   d.summary, d.field_name, d.old_value, d.new_value,
+                   d.delta_numeric, d.detected_at,
+                   ap.portal_url, ap.portal_status
+            FROM agency_portal_diffs d
+            LEFT JOIN agency_portals ap ON ap.slug = d.slug
+            WHERE {where_sql}
+            ORDER BY d.snapshot_date DESC,
+                     CASE d.severity WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
+                     ABS(COALESCE(d.delta_numeric, 0)) DESC,
+                     d.id DESC
+            LIMIT %s
+            """,
+            (*params, limit),
+        )
+        changes = cur.fetchall()
+
+        cur.execute(
+            f"""
+            SELECT
+                COUNT(*)::int AS total_changes,
+                COUNT(*) FILTER (WHERE d.severity = 'high')::int AS high_severity,
+                COUNT(*) FILTER (WHERE d.change_type = 'portal_offline')::int AS offline_portals,
+                COUNT(*) FILTER (WHERE d.change_type IN ('sharing_spike', 'out_of_state_added'))::int AS sharing_spikes,
+                COUNT(*) FILTER (WHERE d.change_type = 'new_portal')::int AS new_portals,
+                MAX(d.snapshot_date) AS latest_snapshot
+            FROM agency_portal_diffs d
+            WHERE {where_sql}
+            """,
+            tuple(params),
+        )
+        summary = cur.fetchone()
+    return {"summary": summary, "changes": changes}
 
 
 @app.get("/civic/feed", tags=["Agencies"])
@@ -1860,6 +2024,195 @@ def report_camera(report: CameraReport, background_tasks: BackgroundTasks, db=De
     )
 
     return {"id": new_id, "status": "pending", "message": "Report received, thank you!"}
+
+
+VALID_VERIFICATION_STATUSES = {"still_active", "removed", "blocked"}
+VALID_MOUNT_TYPES = {"solar", "wired", "pole", "unknown"}
+
+
+class CameraVerificationRequest(BaseModel):
+    status: str = Field(..., max_length=24)
+    facing_direction: str | None = Field(default=None, max_length=16)
+    mount_type: str | None = Field(default=None, max_length=24)
+
+    @field_validator("status")
+    @classmethod
+    def check_status(cls, v: str) -> str:
+        val = (v or "").strip().lower()
+        if val not in VALID_VERIFICATION_STATUSES:
+            raise ValueError("status must be still_active, removed, or blocked")
+        return val
+
+    @field_validator("facing_direction")
+    @classmethod
+    def check_dir(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        val = v.strip().upper()
+        return val if val in DIRECTION_DEGREES else None
+
+    @field_validator("mount_type")
+    @classmethod
+    def check_mount(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        val = v.strip().lower()
+        return val if val in VALID_MOUNT_TYPES else None
+
+
+def _compute_voter_hash(request: Request) -> str:
+    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    ip = xff or (request.client.host if request.client else "unknown")
+    ua = (request.headers.get("user-agent") or "")[:120]
+    salt = os.getenv("VOTE_HASH_SALT", "fourthroute-ground-check-v1")
+    return hashlib.sha256(f"{salt}:{ip}:{ua}".encode("utf-8")).hexdigest()[:32]
+
+
+@app.post("/cameras/{camera_id}/verify", tags=["Crowdsourcing"])
+def verify_camera(
+    camera_id: int,
+    payload: CameraVerificationRequest,
+    request: Request,
+    db=Depends(get_db),
+):
+    """Record a 1-tap ground-truth liveness/direction verification on an existing camera."""
+    voter_hash = _compute_voter_hash(request)
+    with db.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, direction, facing_direction, confidence, verified_at,
+                   COALESCE(verification_count, 0) AS verification_count,
+                   COALESCE(removal_votes, 0) AS removal_votes,
+                   last_verified_status
+            FROM cameras
+            WHERE id = %s
+            """,
+            (camera_id,),
+        )
+        cam = cur.fetchone()
+        if not cam:
+            raise HTTPException(status_code=404, detail="Camera not found")
+
+        cur.execute(
+            """
+            SELECT id, status, created_at
+            FROM camera_verifications
+            WHERE camera_id = %s
+              AND voter_hash = %s
+              AND created_at > now() - interval '7 days'
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (camera_id, voter_hash),
+        )
+        recent = cur.fetchone()
+        if recent:
+            new_dir = cam["direction"]
+            new_facing = cam["facing_direction"]
+            updated_dir = False
+            if payload.facing_direction and new_dir is None:
+                new_dir = DIRECTION_DEGREES.get(payload.facing_direction)
+                new_facing = payload.facing_direction
+                if new_dir is not None:
+                    cur.execute(
+                        "UPDATE cameras SET direction = %s, facing_direction = %s, updated_at = now() WHERE id = %s",
+                        (new_dir, new_facing, camera_id),
+                    )
+                    cur.execute(
+                        "UPDATE camera_verifications SET facing_direction = %s WHERE id = %s",
+                        (new_facing, recent["id"]),
+                    )
+                    db.commit()
+                    updated_dir = True
+            return {
+                "status": "already_verified",
+                "camera_id": camera_id,
+                "verification_count": cam["verification_count"],
+                "removal_votes": cam["removal_votes"],
+                "last_verified_status": cam["last_verified_status"],
+                "confidence": cam["confidence"],
+                "direction": new_dir,
+                "facing_direction": new_facing,
+                "verified_at": cam["verified_at"],
+                "message": (
+                    f"Saved lens direction ({new_facing}) — thank you!"
+                    if updated_dir
+                    else "Already recorded from this device in the last 7 days — thank you!"
+                ),
+            }
+
+        cur.execute(
+            """
+            INSERT INTO camera_verifications (camera_id, status, facing_direction, mount_type, voter_hash)
+            VALUES (%s, %s, %s, %s, %s)
+            """,
+            (camera_id, payload.status, payload.facing_direction, payload.mount_type, voter_hash),
+        )
+
+        new_dir = cam["direction"]
+        new_facing = cam["facing_direction"]
+        if payload.facing_direction and new_dir is None:
+            new_dir = DIRECTION_DEGREES.get(payload.facing_direction)
+            new_facing = payload.facing_direction
+
+        cur_conf = float(cam["confidence"] if cam["confidence"] is not None else 1.0)
+        v_count = int(cam["verification_count"] or 0) + 1
+        r_votes = int(cam["removal_votes"] or 0)
+
+        if payload.status == "still_active":
+            new_conf = min(1.0, max(cur_conf, 0.85) + 0.05)
+            new_last_status = "still_active"
+        elif payload.status == "removed":
+            r_votes += 1
+            new_conf = min(cur_conf, 0.25) if r_votes >= 3 else max(0.35, round(cur_conf - 0.15, 2))
+            new_last_status = "removed" if r_votes >= 3 else (cam["last_verified_status"] or "removal_reported")
+        else:
+            new_conf = cur_conf
+            new_last_status = "blocked"
+
+        cur.execute(
+            """
+            UPDATE cameras
+            SET verification_count = %s,
+                removal_votes = %s,
+                last_verified_status = %s,
+                confidence = %s,
+                direction = %s,
+                facing_direction = %s,
+                verified_at = now(),
+                updated_at = now()
+            WHERE id = %s
+            RETURNING verified_at
+            """,
+            (
+                v_count,
+                r_votes,
+                new_last_status,
+                new_conf,
+                new_dir,
+                new_facing,
+                camera_id,
+            ),
+        )
+        verified_at = cur.fetchone()["verified_at"]
+    db.commit()
+
+    return {
+        "status": "recorded",
+        "camera_id": camera_id,
+        "verification_count": v_count,
+        "removal_votes": r_votes,
+        "last_verified_status": new_last_status,
+        "confidence": new_conf,
+        "direction": new_dir,
+        "facing_direction": new_facing,
+        "verified_at": verified_at,
+        "message": (
+            "Flagged as removed — confidence lowered pending review."
+            if payload.status == "removed"
+            else "Ground check saved — thank you!"
+        ),
+    }
 
 
 @app.get("/admin/reports", tags=["Admin"])

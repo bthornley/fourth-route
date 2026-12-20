@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { track } from '@vercel/analytics';
-import { Camera, CameraLocation, CameraOverviewCluster, CameraCategory, API_BASE, fetchCameraAgency, fetchCameraOverview } from '../services/api';
+import { Camera, CameraLocation, CameraOverviewCluster, CameraCategory, API_BASE, fetchCameraAgency, fetchCameraOverview, verifyCamera, CameraAgencyTransparency } from '../services/api';
 import { classifySharingPartners, getVendorEcosystemNote } from '../utils/networkIntelligence';
 import { buildTicketContestPacket, downloadTextFile } from '../utils/defensePackets';
 
@@ -27,6 +27,179 @@ interface Props {
 const DEFAULT_CENTER: [number, number] = [-104.0, 40.0];
 const DEFAULT_ZOOM = 2.2;
 const DETAIL_ZOOM_THRESHOLD = 7.5;
+
+const COMPASS_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
+
+function appendGroundCheckWidget(
+  parent: HTMLElement,
+  cameraId: number | string | undefined,
+  meta?: Partial<CameraAgencyTransparency> | null,
+) {
+  const numericId = Number(cameraId);
+  if (!Number.isFinite(numericId) || numericId <= 0) return;
+
+  const storageKey = `fr_ground_check_${numericId}`;
+  let savedVote: string | null = null;
+  try {
+    savedVote = window.localStorage.getItem(storageKey);
+  } catch {}
+
+  const box = document.createElement('div');
+  box.style.background = '#f8fafc';
+  box.style.border = '1px solid #cbd5e1';
+  box.style.borderRadius = '6px';
+  box.style.padding = '6px 8px';
+  box.style.marginTop = '6px';
+  box.style.marginBottom = '6px';
+
+  const top = document.createElement('div');
+  top.style.display = 'flex';
+  top.style.justifyContent = 'space-between';
+  top.style.alignItems = 'center';
+  top.style.gap = '6px';
+  top.style.marginBottom = '5px';
+
+  const title = document.createElement('div');
+  title.style.fontSize = '10px';
+  title.style.fontWeight = '700';
+  title.style.color = '#334155';
+  title.textContent = 'Ground Check (Live Hardware Status)';
+
+  const metaEl = document.createElement('div');
+  metaEl.style.fontSize = '9.5px';
+  metaEl.style.fontWeight = '600';
+
+  const vCount = Number(meta?.verification_count ?? 0);
+  const rVotes = Number(meta?.removal_votes ?? 0);
+  if (rVotes >= 3) {
+    metaEl.style.color = '#b91c1c';
+    metaEl.textContent = `⚠ ${rVotes} flagged removed`;
+  } else if (vCount > 0) {
+    metaEl.style.color = '#15803d';
+    metaEl.textContent = `✓ ${vCount} verified`;
+  } else {
+    metaEl.style.color = '#64748b';
+    metaEl.textContent = 'Unverified pin';
+  }
+
+  top.appendChild(title);
+  top.appendChild(metaEl);
+  box.appendChild(top);
+
+  const btnRow = document.createElement('div');
+  btnRow.style.display = 'flex';
+  btnRow.style.gap = '5px';
+
+  const makeActionBtn = (label: string, bg: string, fg: string, border: string) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.style.flex = '1';
+    btn.style.padding = '4px 6px';
+    btn.style.borderRadius = '5px';
+    btn.style.border = `1px solid ${border}`;
+    btn.style.background = bg;
+    btn.style.color = fg;
+    btn.style.fontSize = '10px';
+    btn.style.fontWeight = '700';
+    btn.style.cursor = 'pointer';
+    btn.textContent = label;
+    return btn;
+  };
+
+  const activeBtn = makeActionBtn('✓ Still Here', '#ecfdf5', '#065f46', '#6ee7b7');
+  const removedBtn = makeActionBtn('✕ Removed', '#fef2f2', '#991b1b', '#fca5a5');
+  btnRow.appendChild(activeBtn);
+  btnRow.appendChild(removedBtn);
+  box.appendChild(btnRow);
+
+  const msgEl = document.createElement('div');
+  msgEl.style.fontSize = '9.5px';
+  msgEl.style.color = '#475569';
+  msgEl.style.marginTop = '4px';
+  msgEl.style.display = savedVote ? 'block' : 'none';
+  if (savedVote) {
+    msgEl.textContent =
+      savedVote === 'removed'
+        ? '✓ You flagged this pin as removed.'
+        : '✓ Verified active from this device.';
+  }
+  box.appendChild(msgEl);
+
+  const dirWrap = document.createElement('div');
+  dirWrap.style.display = 'none';
+  dirWrap.style.marginTop = '5px';
+  const dirLabel = document.createElement('div');
+  dirLabel.style.fontSize = '9.5px';
+  dirLabel.style.color = '#475569';
+  dirLabel.style.marginBottom = '3px';
+  dirLabel.textContent = 'Optional: which way does the lens point?';
+  dirWrap.appendChild(dirLabel);
+
+  const dirGrid = document.createElement('div');
+  dirGrid.style.display = 'flex';
+  dirGrid.style.flexWrap = 'wrap';
+  dirGrid.style.gap = '3px';
+  COMPASS_DIRS.forEach((d) => {
+    const dBtn = document.createElement('button');
+    dBtn.type = 'button';
+    dBtn.textContent = d;
+    dBtn.style.padding = '2px 5px';
+    dBtn.style.fontSize = '9.5px';
+    dBtn.style.fontWeight = '700';
+    dBtn.style.borderRadius = '4px';
+    dBtn.style.border = '1px solid #94a3b8';
+    dBtn.style.background = '#ffffff';
+    dBtn.style.color = '#0f172a';
+    dBtn.style.cursor = 'pointer';
+    dBtn.addEventListener('click', async () => {
+      dirWrap.style.display = 'none';
+      msgEl.style.display = 'block';
+      msgEl.textContent = `✓ Saved facing ${d} — thank you!`;
+      try {
+        await verifyCamera(numericId, { status: 'still_active', facing_direction: d });
+      } catch {}
+    });
+    dirGrid.appendChild(dBtn);
+  });
+  dirWrap.appendChild(dirGrid);
+  box.appendChild(dirWrap);
+
+  const submitVote = async (status: 'still_active' | 'removed') => {
+    activeBtn.disabled = true;
+    removedBtn.disabled = true;
+    msgEl.style.display = 'block';
+    msgEl.textContent = 'Saving ground check…';
+    try {
+      const res = await verifyCamera(numericId, { status });
+      try {
+        window.localStorage.setItem(storageKey, status);
+      } catch {}
+      try {
+        track('camera_ground_check', { status, category: meta?.camera_category || 'alpr' });
+      } catch {}
+      if (res.removal_votes >= 3) {
+        metaEl.style.color = '#b91c1c';
+        metaEl.textContent = `⚠ ${res.removal_votes} flagged removed`;
+      } else {
+        metaEl.style.color = '#15803d';
+        metaEl.textContent = `✓ ${res.verification_count} verified`;
+      }
+      msgEl.textContent = res.message;
+      if (status === 'still_active' && (meta?.direction === null || meta?.direction === undefined)) {
+        dirWrap.style.display = 'block';
+      }
+    } catch (err: any) {
+      msgEl.textContent = err?.message || 'Unable to save right now.';
+      activeBtn.disabled = false;
+      removedBtn.disabled = false;
+    }
+  };
+
+  activeBtn.addEventListener('click', () => submitVote('still_active'));
+  removedBtn.addEventListener('click', () => submitVote('removed'));
+
+  parent.appendChild(box);
+}
 
 function fitCountryOverview(m: maplibregl.Map, el: HTMLElement, duration = 0) {
   const w = el.clientWidth || 390;
@@ -545,6 +718,7 @@ export function MapView({
                 window.dispatchEvent(new PopStateEvent('popstate'));
               });
               container.appendChild(evBtn);
+              appendGroundCheckWidget(container, props.id, agency);
               return;
             }
 
@@ -1034,6 +1208,8 @@ export function MapView({
             });
             container.appendChild(lockdownLink);
 
+            appendGroundCheckWidget(container, props.id, agency);
+
             // Attribution footer
             const attr = document.createElement('div');
             attr.style.fontSize = '9px';
@@ -1043,6 +1219,7 @@ export function MapView({
             container.appendChild(attr);
           } else {
             sub.textContent = 'OSM community verified camera';
+            appendGroundCheckWidget(container, props.id, null);
           }
         }
       });
