@@ -94,6 +94,7 @@ def _ensure_lane_a_tables(conn) -> None:
             ALTER TABLE cameras ADD COLUMN IF NOT EXISTS verification_count integer NOT NULL DEFAULT 0;
             ALTER TABLE cameras ADD COLUMN IF NOT EXISTS removal_votes integer NOT NULL DEFAULT 0;
             ALTER TABLE cameras ADD COLUMN IF NOT EXISTS last_verified_status text;
+            ALTER TABLE cameras ADD COLUMN IF NOT EXISTS verified_at timestamptz;
 
             CREATE TABLE IF NOT EXISTS camera_verifications (
                 id bigserial PRIMARY KEY,
