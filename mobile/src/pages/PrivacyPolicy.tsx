@@ -25,7 +25,7 @@ export function PrivacyPolicy({ navigate }: Props) {
             'Your name, email address, or any account information (no accounts exist)',
             'Your location history or ongoing GPS tracking',
             'Your route history or search queries',
-            'Your IP address in our database or application logs',
+            'Raw IP addresses in our database or application logs',
             'Cookies or persistent tracking identifiers',
             'Device fingerprints or advertising identifiers',
           ].map(item => <Check key={item} text={item} />)}
@@ -40,29 +40,40 @@ export function PrivacyPolicy({ navigate }: Props) {
           </Body>
         </Section>
 
-        <Section title="Analytics">
+        <Section title="Analytics & partner redirects">
           <Body>
             The web app includes Vercel Analytics and Speed Insights. These services collect <Bold>aggregate, anonymous metrics only</Bold> — page view counts, referrer sites, country/region level aggregates, and performance timing. No cookies are used, no individual user sessions are tracked across the web, and no GPS or route data is ever transmitted to analytics. You can review Vercel's privacy policy at{' '}
             <Anchor url="https://vercel.com/legal/privacy-policy">vercel.com/legal/privacy-policy</Anchor>.
           </Body>
+          <Body>
+            Visiting our external gear referral redirect (<Bold>/slnt</Bold>) logs only an anonymous aggregate Vercel Analytics redirect event before forwarding you to SLNT® (slnt.com), where SLNT's own privacy policy applies.
+          </Body>
         </Section>
 
-        <Section title="Camera database">
+        <Section title="Camera & accountability database">
           <Body>
-            The ALPR camera locations displayed in the app come from public sources:
+            The camera locations and accountability records displayed in the app come from public sources:
           </Body>
           {[
             'OpenStreetMap (openstreetmap.org) — community-contributed geographic data, licensed under ODbL',
-            'Public records and FOIA responses from government agencies',
+            'Eyes on Flock (CC BY-SA 4.0) — public agency transparency portal disclosures and audit snapshots',
+            'MuckRock & CourtListener — publicly filed FOIA releases and federal court dockets',
+            'Municipal public records, enforcement datasets, and city council agendas',
           ].map(item => <Check key={item} text={item} />)}
           <Body>
-            No private or proprietary surveillance data is used. The camera database is itself publicly available — anyone can download the raw data from the OpenStreetMap Overpass API.
+            No private or proprietary surveillance data is used. Public camera and portal datasets remain traceable to their open-source and public-records origins.
           </Body>
         </Section>
 
-        <Section title="In-app camera reports">
+        <Section title="Community reports, ground checks & evidence vault">
           <Body>
-            If you use the long-press feature to report a camera location, the coordinates, operator name, and notes you enter are submitted to our API and stored in the camera database for human moderation. No personal identifier, IP address, or user account is associated with the report. Automated alert notifications may be transmitted to administrators via Resend or webhooks.
+            If you long-press the map to submit a new camera report, coordinates, operator name, and notes are stored in our database for moderation without any user account or raw IP address. Automated alerts may be dispatched to administrators via Resend or webhooks.
+          </Body>
+          <Body>
+            If you tap <Bold>Ground Check</Bold> on a camera (still active, removed, blocked, or facing direction) or submit a public record to the <Bold>/evidence</Bold> Vault, our API stores a truncated one-way SHA-256 salted hash derived from the request IP and User-Agent solely for 24-hour anti-spam and duplicate-vote throttling — raw IP addresses are never stored.
+          </Body>
+          <Body>
+            Evidence Vault submissions run automated server-side regex redaction to strip emails, phone numbers, and SSN-like numbers before public display. Please never submit unredacted client names, license plates, or confidential information.
           </Body>
         </Section>
 

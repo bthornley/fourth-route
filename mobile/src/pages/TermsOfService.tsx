@@ -35,13 +35,13 @@ export function TermsOfService({ navigate }: Props) {
             <Text style={styles.link} onPress={() => navigate('/contact')}>Contact Form →</Text>
           </Body>
           <Body>
-            Camera location data derived from OpenStreetMap is licensed under the <Bold>Open Database License (ODbL)</Bold>. Data from public records is in the public domain.
+            Camera location data derived from OpenStreetMap is licensed under the <Bold>Open Database License (ODbL)</Bold>, and agency transparency portal data incorporates <Bold>Eyes on Flock</Bold> datasets under <Bold>CC BY-SA 4.0</Bold>. Government public records, FOIA releases, and court dockets are public-domain materials.
           </Body>
         </Section>
 
-        <Section title="Camera data accuracy">
+        <Section title="Camera, portal & radar accuracy">
           <Body>
-            The camera database is compiled from OpenStreetMap community contributions and public records. It may be incomplete, outdated, or contain errors. Cameras may have been removed, relocated, or added since the last sync.
+            Camera locations, transparency portal diffs, municipal council cancellation radar events, MuckRock FOIA releases, and CourtListener dockets are compiled from OpenStreetMap and automated public-records snapshots. Data may be incomplete, delayed, or superseded since the last sync, and watchlist alert emails are delivered on a best-effort basis without delivery guarantees.
           </Body>
           <Body>
             <Bold>Fourth Route does not guarantee that a privacy route avoids all ALPR cameras.</Bold> The database represents our best available data, not a verified ground-truth record. Use it as an informational tool, not as a guarantee of surveillance-free travel.
@@ -63,9 +63,15 @@ export function TermsOfService({ navigate }: Props) {
           </Body>
         </Section>
 
-        <Section title="Camera reporting">
+        <Section title="Community reports, ground checks & evidence vault">
           <Body>
-            If you submit a camera report using the in-app reporting feature, you represent that the report is made in good faith based on your genuine observation. Do not submit false or misleading reports. Submitted reports may be reviewed and incorporated into the public camera database.
+            If you submit a camera report, a 1-tap <Bold>Ground Check</Bold> verification (active, removed, blocked, or facing direction), or a public record to the <Bold>/evidence</Bold> Vault, you represent that it is made in good faith based on genuine observation or authentic public records. Do not submit false reports, privileged client files, unredacted personal identifiers, or license plate numbers. By submitting, you grant Fourth Route a perpetual, public-interest license to display and redistribute the verified field status or redacted record summary.
+          </Body>
+        </Section>
+
+        <Section title="Affiliate & partner links">
+          <Body>
+            Fourth Route includes referral links (such as <Bold>fourthroute.org/slnt</Bold>) to third-party privacy hardware partners including SLNT®. If you purchase gear through a partner referral link, Fourth Route may earn a commission at no additional cost to you to help cover open-source server and mapping infrastructure. Fourth Route does not manufacture, warrant, or fulfill third-party products; purchases are governed by the partner's own terms and policies.
           </Body>
         </Section>
 
