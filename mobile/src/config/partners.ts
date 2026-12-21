@@ -58,27 +58,24 @@ export const PARTNERS: Record<'slnt', PartnerConfig> = {
       'Trusted by 350k+ customers & Special Operations (9 military contracts)',
     ],
     url: 'https://www.slnt.com/FOURTHROUTE',
-    promoCode: 'FOURTHROUTE',
-    promoBoxLabel: slntEoyActive ? 'REFERRAL LINK + CODE' : '10% OFF CODE',
-    promoBoxValue: 'FOURTHROUTE',
     seasonalNote:
       slntEoyPhase === 'active'
-        ? '🎯 End-of-Year Sale (Dec 15–31): Up to 40% off select SLNT® gear + FREE RFID Blocking Card Wallet on $150+ orders via slnt.com/FOURTHROUTE — plus code FOURTHROUTE (10% off eligible items).'
+        ? '🎯 End-of-Year Sale (Dec 15–31): Up to 40% off select SLNT® gear + FREE RFID Blocking Card Wallet on $150+ orders via our referral link (slnt.com/FOURTHROUTE) — no checkout code needed.'
         : slntEoyPhase === 'upcoming'
-          ? '✓ 10% off eligible gear automatically via slnt.com/FOURTHROUTE (or code FOURTHROUTE) · Upcoming Dec 15–31 End-of-Year Sale: Up to 40% off select gear + FREE RFID Blocking Card Wallet at $150+.'
-          : '✓ 10% off automatically via slnt.com/FOURTHROUTE (or code FOURTHROUTE) — every order helps fund Fourth Route’s free 50-state server costs.',
+          ? '✓ Referral link: slnt.com/FOURTHROUTE · Upcoming Dec 15–31 End-of-Year Sale: Up to 40% off select gear + FREE RFID Blocking Card Wallet at $150+.'
+          : '✓ Shop via slnt.com/FOURTHROUTE — every order helps fund Fourth Route’s free 50-state server costs (no checkout code needed).',
     offerBadge: slntEoyActive
-      ? 'Up to 40% Off + Free Wallet $150+ (Dec 15–31 via FOURTHROUTE)'
+      ? 'Up to 40% Off + Free Wallet $150+ (Dec 15–31 via Referral Link)'
       : slntEoyPhase === 'upcoming'
-        ? '10% Off · Dec 15–31 Up to 40% Off'
-        : '10% Off via Link or Code FOURTHROUTE',
+        ? 'Dec 15–31 Sale via Referral Link'
+        : 'Support Fourth Route via Referral Link',
     ctaLabel: slntEoyActive
-      ? 'Go SLNT · Shop End-of-Year Sale via Referral Link (Up to 40% Off) ↗'
-      : 'Go SLNT · Shop via Referral Link (Code FOURTHROUTE) ↗',
+      ? 'Go SLNT · Shop End-of-Year Sale via slnt.com/FOURTHROUTE ↗'
+      : 'Go SLNT · Shop via slnt.com/FOURTHROUTE ↗',
     shortPillLabel: slntEoyActive
       ? '📵 Go SLNT® (Up to 40% Off + Free Wallet)'
-      : '📵 Go SLNT® (10% Off)',
-    shortHeroSub: slntEoyActive ? 'Up to 40% Off + Free Wallet ↗' : '10% Off via Link ↗',
+      : '📵 Shop SLNT® Faraday Gear',
+    shortHeroSub: slntEoyActive ? 'Up to 40% Off + Free Wallet ↗' : 'Via slnt.com/FOURTHROUTE ↗',
     accentColor: '#38bdf8',
   },
 };
