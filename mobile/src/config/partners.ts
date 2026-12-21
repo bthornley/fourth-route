@@ -57,25 +57,25 @@ export const PARTNERS: Record<'slnt', PartnerConfig> = {
       'Patented Silent Pocket® Faraday Sleeve Insert with magnetic closure',
       'Trusted by 350k+ customers & Special Operations (9 military contracts)',
     ],
-    url: 'https://www.slnt.com/FOURTHROUTE',
+    url: 'https://www.fourthroute.org/slnt',
     seasonalNote:
       slntEoyPhase === 'active'
-        ? '🎯 End-of-Year Sale (Dec 15–31): Up to 40% off select SLNT® gear + FREE RFID Blocking Card Wallet on $150+ orders via our referral link (slnt.com/FOURTHROUTE) — no checkout code needed.'
+        ? '🎯 End-of-Year Sale (Dec 15–31): Up to 40% off select SLNT® gear + FREE RFID Blocking Card Wallet on $150+ orders via our referral link (fourthroute.org/slnt) — no checkout code needed.'
         : slntEoyPhase === 'upcoming'
-          ? '✓ Referral link: slnt.com/FOURTHROUTE · Upcoming Dec 15–31 End-of-Year Sale: Up to 40% off select gear + FREE RFID Blocking Card Wallet at $150+.'
-          : '✓ Shop via slnt.com/FOURTHROUTE — every order helps fund Fourth Route’s free 50-state server costs (no checkout code needed).',
+          ? '✓ Referral link: fourthroute.org/slnt · Upcoming Dec 15–31 End-of-Year Sale: Up to 40% off select gear + FREE RFID Blocking Card Wallet at $150+.'
+          : '✓ Shop via fourthroute.org/slnt — every order helps fund Fourth Route’s free 50-state server costs (no checkout code needed).',
     offerBadge: slntEoyActive
       ? 'Up to 40% Off + Free Wallet $150+ (Dec 15–31 via Referral Link)'
       : slntEoyPhase === 'upcoming'
         ? 'Dec 15–31 Sale via Referral Link'
         : 'Support Fourth Route via Referral Link',
     ctaLabel: slntEoyActive
-      ? 'Go SLNT · Shop End-of-Year Sale via slnt.com/FOURTHROUTE ↗'
-      : 'Go SLNT · Shop via slnt.com/FOURTHROUTE ↗',
+      ? 'Go SLNT · Shop End-of-Year Sale via fourthroute.org/slnt ↗'
+      : 'Go SLNT · Shop via fourthroute.org/slnt ↗',
     shortPillLabel: slntEoyActive
       ? '📵 Go SLNT® (Up to 40% Off + Free Wallet)'
       : '📵 Shop SLNT® Faraday Gear',
-    shortHeroSub: slntEoyActive ? 'Up to 40% Off + Free Wallet ↗' : 'Via slnt.com/FOURTHROUTE ↗',
+    shortHeroSub: slntEoyActive ? 'Up to 40% Off + Free Wallet ↗' : 'Via fourthroute.org/slnt ↗',
     accentColor: '#38bdf8',
   },
 };

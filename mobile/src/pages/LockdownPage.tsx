@@ -416,7 +416,7 @@ export function LockdownPage({ navigate }: Props) {
           </Text>
           <Text style={styles.disclosureBody}>
             Fourth Route has zero corporate investors, zero paywalls, and zero ad-tech SDKs. When you shop through our official partner link with vetted privacy hardware partners like{' '}
-            <Text style={styles.highlight}>SLNT® (slnt.com/FOURTHROUTE)</Text>, or contribute on{' '}
+            <Text style={styles.highlight}>SLNT® (fourthroute.org/slnt)</Text>, or contribute on{' '}
             <Text
               style={styles.link}
               onPress={() => Linking.openURL(KOFI_URL)}

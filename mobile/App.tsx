@@ -80,6 +80,28 @@ function useSyncStatus(): string | null {
   return label;
 }
 
+function SlntRedirect() {
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try { track('partner_redirect', { partner: 'slnt' }); } catch {}
+    const t = setTimeout(() => {
+      window.location.replace('https://www.slnt.com/FOURTHROUTE');
+    }, 180);
+    return () => clearTimeout(t);
+  }, []);
+
+  return (
+    <View style={{ flex: 1, backgroundColor: '#0b0b1a', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+      <Text style={{ color: '#f8fafc', fontSize: 16, fontWeight: '700', marginBottom: 10 }}>
+        Redirecting to SLNT® Official Partner Offer…
+      </Text>
+      <TouchableOpacity onPress={() => Linking.openURL('https://www.slnt.com/FOURTHROUTE')}>
+        <Text style={{ color: '#38bdf8', fontSize: 13, fontWeight: '600' }}>Continue to SLNT →</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
 export default function App() {
   const { path, search, navigate } = useNavigator();
 
@@ -152,11 +174,7 @@ export default function App() {
 
   // Page routing
   if (path === '/slnt') {
-    if (typeof window !== 'undefined') {
-      try { track('partner_redirect', { partner: 'slnt' }); } catch {}
-      window.location.replace('https://www.slnt.com/FOURTHROUTE');
-    }
-    return null;
+    return <><SlntRedirect /><Analytics /></>;
   }
   if (path === '/about') return <><AboutPage navigate={navigate} /><Analytics /><SpeedInsights /></>;
   if (path === '/portals') return <><PortalsPage navigate={navigate} navSearch={search} /><Analytics /><SpeedInsights /></>;
