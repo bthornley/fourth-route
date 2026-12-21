@@ -36,12 +36,11 @@ DEFAULT_EXCLUSION_RADIUS_M = 40
 # Vertices per exclusion ring (octagon ≈ 6.1 × radius perimeter)
 POLYGON_STEPS = 8
 
-# Total ring perimeter allowed per Valhalla request. Must stay below the
-# server's max_exclude_polygons_length (10,000 m by default).
-EXCLUDE_PERIMETER_BUDGET_M = float(os.getenv("EXCLUDE_PERIMETER_BUDGET_M", "9500"))
+# Total ring perimeter allowed per Valhalla request (matches valhalla/start.sh 150,000 m limit).
+EXCLUDE_PERIMETER_BUDGET_M = float(os.getenv("EXCLUDE_PERIMETER_BUDGET_M", "140000"))
 
 # Maximum re-route attempts when searching for a lower-camera route
-MAX_PRIVACY_ITERATIONS = int(os.getenv("MAX_PRIVACY_ITERATIONS", "6"))
+MAX_PRIVACY_ITERATIONS = int(os.getenv("MAX_PRIVACY_ITERATIONS", "8"))
 
 # Cameras this close to the origin/destination are never excluded —
 # excluding them would block the trip from starting or ending.
@@ -235,6 +234,20 @@ def find_privacy_route(
             ))
         except requests.HTTPError as e:
             status = e.response.status_code if e.response is not None else None
+            err_body = (e.response.text or "") if e.response is not None else ""
+            # Graceful fallback if Valhalla still enforces stock 10,000 m polygon perimeter limit (code 167)
+            if status == 400 and ("167" in err_body or "exclude_polygons" in err_body):
+                safe_cap = max(0, int(9500 // perimeter))
+                trimmed_rings = list(excluded.values())[:safe_cap]
+                if trimmed_rings and len(trimmed_rings) < len(excluded):
+                    try:
+                        current = _post_route(build_route_request(
+                            origin, destination, trimmed_rings, costing, use_highways,
+                        ))
+                        max_rings = safe_cap
+                        continue
+                    except requests.RequestException:
+                        pass
             # Never log request/response bodies: they can contain trip coordinates.
             log.info(f"Privacy search stopped at iteration {iterations}: Valhalla HTTP {status}")
             stop_reason = "no_path" if status == 400 else "valhalla_error"

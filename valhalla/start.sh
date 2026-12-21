@@ -42,8 +42,18 @@ else
   echo "Tiles already present ($TARGET_VERSION) ✓"
 fi
 
-# Delete root-owned valhalla.json so run.sh regenerates it cleanly with port 8002
-rm -f /custom_files/valhalla.json
+# Build valhalla.json with 15x larger exclude_polygons limit (150 km) owned by valhalla user
+valhalla_build_config \
+  --mjolnir-tile-dir /custom_files/valhalla_tiles \
+  --mjolnir-tile-extract /custom_files/valhalla_tiles.tar \
+  --mjolnir-admin /custom_files/admin_data/admins.sqlite \
+  --mjolnir-timezone /custom_files/valhalla_tiles/timezones.sqlite \
+  --additional-data-elevation /custom_files/elevation_data \
+  --service-limits-max-exclude-polygons-length 150000 \
+  --service-limits-max-exclude-locations 200 \
+  > /custom_files/valhalla.json
+chown valhalla:valhalla /custom_files/valhalla.json
+chmod 664 /custom_files/valhalla.json
 
 # Start nginx on 8080 -> proxies to Valhalla on 8002
 echo "Starting nginx (port 8080 -> Valhalla:8002)..."

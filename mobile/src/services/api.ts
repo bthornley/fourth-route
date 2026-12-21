@@ -566,6 +566,25 @@ export interface AgencyPortalDetail extends AgencyPortalSummaryItem {
   history?: AgencyPortalSnapshot[];
   diffs?: AgencyPortalDiff[];
   evidence_submissions?: EvidenceSubmissionRecord[];
+  radar_events?: MunicipalRadarEventRecord[];
+}
+
+export interface MunicipalRadarEventRecord {
+  id: number;
+  event_key: string;
+  agency_slug?: string | null;
+  city?: string | null;
+  county?: string | null;
+  state?: string | null;
+  jurisdiction_name: string;
+  vendor: string;
+  event_status: 'pending_vote' | 'terminated' | 'paused' | 'approved';
+  title: string;
+  summary: string;
+  published_at?: string | null;
+  source_label: string;
+  source_url: string;
+  source_type: 'council_news' | 'documentcloud' | 'socrata';
 }
 
 export interface CivicFeedSummary {
@@ -577,6 +596,9 @@ export interface CivicFeedSummary {
   federal_awards_count?: number;
   foia_requests_count?: number;
   court_cases_count?: number;
+  radar_events_count?: number;
+  radar_pending_count?: number;
+  radar_terminated_count?: number;
 }
 
 export interface CivicFeedResponse {
@@ -588,6 +610,7 @@ export interface CivicFeedResponse {
   foia_requests?: AgencyFoiaRequestRecord[];
   court_cases?: AgencyCourtCaseRecord[];
   evidence_submissions?: EvidenceSubmissionRecord[];
+  radar_events?: MunicipalRadarEventRecord[];
 }
 
 export async function fetchCivicFeed(params: {

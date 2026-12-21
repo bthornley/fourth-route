@@ -171,6 +171,33 @@ def _ensure_lane_a_tables(conn) -> None:
                 ON camera_evidence_submissions (state, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_evidence_submissions_cam
                 ON camera_evidence_submissions (camera_id, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS municipal_radar_events (
+                id bigserial PRIMARY KEY,
+                event_key text UNIQUE NOT NULL,
+                agency_slug text,
+                city text,
+                county text,
+                state char(2),
+                jurisdiction_name text NOT NULL,
+                vendor text NOT NULL DEFAULT 'Flock Safety',
+                event_status text NOT NULL CHECK (
+                    event_status IN ('pending_vote', 'terminated', 'paused', 'approved')
+                ),
+                title text NOT NULL,
+                summary text NOT NULL,
+                published_at date,
+                source_label text NOT NULL,
+                source_url text NOT NULL,
+                source_type text NOT NULL CHECK (
+                    source_type IN ('council_news', 'documentcloud', 'socrata')
+                ),
+                created_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE INDEX IF NOT EXISTS idx_municipal_radar_state_status
+                ON municipal_radar_events (state, event_status, published_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_municipal_radar_slug
+                ON municipal_radar_events (agency_slug, published_at DESC);
             """
         )
         cur.execute("SELECT 1 FROM agency_portals_history LIMIT 1")
@@ -952,6 +979,25 @@ def get_agency(slug: str, db=Depends(get_db)):
         state_abbr=row.get("state"),
         city_name=row.get("city"),
     )
+    radar_rows = []
+    try:
+        cur.execute(
+            """
+            SELECT id, event_key, agency_slug, city, county, state, jurisdiction_name,
+                   vendor, event_status, title, summary, published_at, source_label,
+                   source_url, source_type
+            FROM municipal_radar_events
+            WHERE agency_slug = %s
+               OR (state = %s AND city IS NOT NULL AND %s IS NOT NULL AND lower(city) = lower(%s))
+            ORDER BY published_at DESC NULLS LAST, id DESC
+            LIMIT 10
+            """,
+            (row.get("slug"), row.get("state"), row.get("city"), row.get("city")),
+        )
+        radar_rows = cur.fetchall()
+    except Exception:
+        db.rollback()
+    result["radar_events"] = radar_rows
     return result
 
 
@@ -1174,6 +1220,33 @@ def get_civic_feed(
         )
         court_cases = cur.fetchall()
 
+        radar_events = []
+        try:
+            radar_where = "WHERE 1=1"
+            radar_params: list = []
+            if st_upper:
+                radar_where += " AND state = %s"
+                radar_params.append(st_upper)
+            if status and status in ("pending_vote", "terminated", "paused", "approved"):
+                radar_where += " AND event_status = %s"
+                radar_params.append(status)
+            cur.execute(
+                f"""
+                SELECT id, event_key, agency_slug, city, county, state, jurisdiction_name,
+                       vendor, event_status, title, summary, published_at, source_label,
+                       source_url, source_type
+                FROM municipal_radar_events
+                {radar_where}
+                ORDER BY CASE event_status WHEN 'pending_vote' THEN 1 WHEN 'terminated' THEN 2 WHEN 'paused' THEN 3 ELSE 4 END,
+                         published_at DESC NULLS LAST, id DESC
+                LIMIT 60
+                """,
+                radar_params,
+            )
+            radar_events = cur.fetchall()
+        except Exception as e:
+            log.warning(f"Municipal radar query skipped: {e}")
+
     return {
         "summary": {
             "total_actions": len(actions),
@@ -1184,6 +1257,9 @@ def get_civic_feed(
             "federal_awards_count": len(federal_awards),
             "foia_requests_count": foia_total,
             "court_cases_count": len(court_cases),
+            "radar_events_count": len(radar_events),
+            "radar_pending_count": sum(1 for r in radar_events if r.get("event_status") == "pending_vote"),
+            "radar_terminated_count": sum(1 for r in radar_events if r.get("event_status") == "terminated"),
         },
         "actions": actions,
         "contracts": contracts,
@@ -1191,6 +1267,7 @@ def get_civic_feed(
         "federal_awards": federal_awards,
         "foia_requests": foia_requests,
         "court_cases": court_cases,
+        "radar_events": radar_events,
     }
 
 

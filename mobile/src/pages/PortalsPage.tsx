@@ -248,6 +248,7 @@ export function PortalsPage({ navigate, navSearch }: Props) {
   const [civicFeed, setCivicFeed] = useState<CivicFeedResponse | null>(null);
   const [civicLoading, setCivicLoading] = useState<boolean>(false);
   const [civicError, setCivicError] = useState<string | null>(null);
+  const [radarStatusFilter, setRadarStatusFilter] = useState<'all' | 'pending_vote' | 'terminated' | 'paused' | 'approved'>('all');
 
   const [enforcementFeed, setEnforcementFeed] = useState<EnforcementFeedResponse | null>(null);
   const [enforcementLoading, setEnforcementLoading] = useState<boolean>(false);
@@ -1374,13 +1375,35 @@ export function PortalsPage({ navigate, navSearch }: Props) {
             {/* State Dropdown Filter for Civic Feed */}
             <View style={styles.controlsCard}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-                <Text style={[styles.controlLabel, { marginTop: 0 }]}>JURISDICTION FILTER</Text>
+                <Text style={[styles.controlLabel, { marginTop: 0 }]}>JURISDICTION &amp; COUNCIL RADAR FILTER</Text>
                 <StateDropdown
                   value={stateFilter}
                   onChange={setStateFilter}
                   allLabel="All Tracked States"
                   options={CIVIC_STATES.map(st => ({ value: st, label: st }))}
                 />
+              </View>
+              <View style={[styles.auditRow, { marginTop: 10 }]}>
+                {(
+                  [
+                    ['all', 'All Radar Statuses'],
+                    ['pending_vote', '🗳️ Pending Vote'],
+                    ['terminated', '✕ Cancelled'],
+                    ['paused', '⏸ Paused'],
+                    ['approved', '✓ Approved'],
+                  ] as const
+                ).map(([key, label]) => {
+                  const active = radarStatusFilter === key;
+                  return (
+                    <TouchableOpacity
+                      key={key}
+                      style={[styles.auditPill, active && styles.auditPillActive]}
+                      onPress={() => setRadarStatusFilter(key)}
+                    >
+                      <Text style={[styles.auditPillText, active && styles.auditPillTextActive]}>{label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </View>
 
@@ -1439,7 +1462,65 @@ export function PortalsPage({ navigate, navSearch }: Props) {
                     </Text>
                     <Text style={styles.kpiLabel}>Court Dockets (CourtListener)</Text>
                   </View>
+                  <View style={[styles.kpiCard, { borderColor: '#f59e0b55' }]}>
+                    <Text style={[styles.kpiValue, { color: '#fbbf24' }]}>
+                      {civicFeed.summary.radar_events_count ?? 0}
+                    </Text>
+                    <Text style={styles.kpiLabel}>
+                      Council Radar ({civicFeed.summary.radar_pending_count ?? 0} pending · {civicFeed.summary.radar_terminated_count ?? 0} cut)
+                    </Text>
+                  </View>
                 </View>
+
+                {civicFeed.radar_events && civicFeed.radar_events.length > 0 && (() => {
+                  const filteredRadar =
+                    radarStatusFilter === 'all'
+                      ? civicFeed.radar_events
+                      : civicFeed.radar_events.filter(ev => ev.event_status === radarStatusFilter);
+                  return (
+                    <View style={{ gap: 10 }}>
+                      <Text style={[styles.civicSectionTitle, { color: '#fbbf24' }]}>
+                        🏛️ PRE-INSTALL COUNCIL VOTES &amp; CANCELLATION RADAR ({filteredRadar.length})
+                      </Text>
+                      {filteredRadar.map(ev => {
+                        const isTerminated = ev.event_status === 'terminated';
+                        const isPending = ev.event_status === 'pending_vote';
+                        const badgeColor = isTerminated ? '#4ade80' : isPending ? '#fbbf24' : ev.event_status === 'paused' ? '#f87171' : '#93c5fd';
+                        return (
+                          <View key={ev.event_key} style={[styles.agencyCard, isPending && { borderColor: '#f59e0b55' }]}>
+                            <View style={styles.cardTopRow}>
+                              <View style={{ flex: 1 }}>
+                                <Text style={styles.agencyName}>{ev.title}</Text>
+                                <Text style={styles.agencyLoc}>
+                                  {ev.jurisdiction_name} · {ev.vendor}
+                                  {ev.published_at ? ` · ${String(ev.published_at).slice(0, 10)}` : ''}
+                                </Text>
+                              </View>
+                              <View style={[styles.auditBadge, isTerminated ? styles.auditBadgeOk : styles.auditBadgeWarn]}>
+                                <Text style={[styles.auditBadgeText, { color: badgeColor }]}>
+                                  {ev.event_status.replace(/_/g, ' ').toUpperCase()}
+                                </Text>
+                              </View>
+                            </View>
+                            <View style={styles.civicCardActions}>
+                              {ev.agency_slug && (
+                                <TouchableOpacity
+                                  style={styles.civicActionLink}
+                                  onPress={() => setSelectedSlug(ev.agency_slug!)}
+                                >
+                                  <Text style={styles.civicActionLinkText}>Open Agency Dossier →</Text>
+                                </TouchableOpacity>
+                              )}
+                              <TouchableOpacity onPress={() => Linking.openURL(ev.source_url)}>
+                                <Text style={styles.sourceCiteText}>Source: {ev.source_label} ↗</Text>
+                              </TouchableOpacity>
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  );
+                })()}
 
                 {civicFeed.contracts.length > 0 && (
                   <View style={{ gap: 10 }}>
@@ -2383,6 +2464,28 @@ export function PortalsPage({ navigate, navSearch }: Props) {
                           </TouchableOpacity>
                         )}
                       </View>
+                    ))}
+                  </View>
+                )}
+
+                {detail.radar_events && detail.radar_events.length > 0 && (
+                  <View style={[styles.policyBox, { borderColor: '#f59e0b55', gap: 6 }]}>
+                    <Text style={[styles.sectionMiniTitle, { color: '#fbbf24', marginBottom: 0 }]}>
+                      🏛️ COUNCIL VOTES &amp; CONTRACT RADAR ({detail.radar_events.length})
+                    </Text>
+                    {detail.radar_events.slice(0, 5).map(ev => (
+                      <TouchableOpacity
+                        key={ev.event_key}
+                        style={styles.dossierCivicItem}
+                        onPress={() => Linking.openURL(ev.source_url)}
+                      >
+                        <Text style={styles.dossierCivicTitle}>
+                          [{ev.event_status.replace(/_/g, ' ').toUpperCase()}] {ev.title} ↗
+                        </Text>
+                        <Text style={styles.policyText}>
+                          {ev.source_label}{ev.published_at ? ` · ${String(ev.published_at).slice(0, 10)}` : ''}
+                        </Text>
+                      </TouchableOpacity>
                     ))}
                   </View>
                 )}

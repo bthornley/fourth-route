@@ -52,6 +52,12 @@ jobs:
           COURTLISTENER_API_TOKEN: ${{ secrets.COURTLISTENER_API_TOKEN }}
         run: python etl/sync_courtlistener.py
 
+      - name: Sync municipal council votes & contract cancellation radar
+        if: success()
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL }}
+        run: python etl/sync_municipal_radar.py
+
       - name: Sync live agency transparency portals & historical diffs
         if: success()
         env:
