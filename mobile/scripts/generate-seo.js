@@ -776,6 +776,14 @@ async function generateSeo() {
     fs.writeFileSync(path.join(webBuildDir, meta.file), html);
   }
 
+  // Write non-indexed affiliate redirect SPA shell (/slnt -> slnt.html) so Vercel serves 200 + Analytics
+  let slntHtml = buildRouteShellHtml(baseHtml, '/slnt', {
+    title: 'Redirecting to SLNT® — Fourth Route',
+    description: 'Fourth Route partner referral redirect to SLNT® Faraday gear.',
+  });
+  slntHtml = slntHtml.replace('</head>', '<meta name="robots" content="noindex,nofollow"></head>');
+  fs.writeFileSync(path.join(webBuildDir, 'slnt.html'), slntHtml);
+
   // 3. Fetch live portal/compliance/enforcement/retail feeds for programmatic SEO pages
   let agenciesResp = null;
   let complianceResp = null;
