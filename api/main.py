@@ -815,6 +815,13 @@ def get_camera_agency(camera_id: int, db=Depends(get_db)):
             row.get("place_name"),
             row.get("county_name"),
         )
+        evidence_submissions = _fetch_evidence_submissions(
+            cur,
+            agency_slug=row.get("agency_slug"),
+            state_abbr=state_abbr,
+            city_name=row.get("place_name"),
+            camera_id=camera_id,
+        )
     result = dict(row)
     result["camera_category"] = "alpr"
     result["state"] = state_abbr
@@ -831,13 +838,7 @@ def get_camera_agency(camera_id: int, db=Depends(get_db)):
     result["federal_awards"] = federal_awards
     result["foia_requests"] = foia_requests
     result["court_cases"] = court_cases
-    result["evidence_submissions"] = _fetch_evidence_submissions(
-        cur,
-        agency_slug=row.get("agency_slug"),
-        state_abbr=state_abbr,
-        city_name=row.get("place_name"),
-        camera_id=camera_id,
-    )
+    result["evidence_submissions"] = evidence_submissions
     return result
 
 
@@ -974,6 +975,30 @@ def get_agency(slug: str, db=Depends(get_db)):
             diff_rows = cur.fetchall()
         except Exception:
             db.rollback()
+        evidence_submissions = _fetch_evidence_submissions(
+            cur,
+            agency_slug=row.get("slug"),
+            state_abbr=row.get("state"),
+            city_name=row.get("city"),
+        )
+        radar_rows = []
+        try:
+            cur.execute(
+                """
+                SELECT id, event_key, agency_slug, city, county, state, jurisdiction_name,
+                       vendor, event_status, title, summary, published_at, source_label,
+                       source_url, source_type
+                FROM municipal_radar_events
+                WHERE agency_slug = %s
+                   OR (state = %s AND city IS NOT NULL AND %s IS NOT NULL AND lower(city) = lower(%s))
+                ORDER BY published_at DESC NULLS LAST, id DESC
+                LIMIT 10
+                """,
+                (row.get("slug"), row.get("state"), row.get("city"), row.get("city")),
+            )
+            radar_rows = cur.fetchall()
+        except Exception:
+            db.rollback()
     result = dict(row)
     result["actions"] = actions
     result["contract"] = contract
@@ -983,30 +1008,7 @@ def get_agency(slug: str, db=Depends(get_db)):
     result["court_cases"] = court_cases
     result["history"] = history_rows
     result["diffs"] = diff_rows
-    result["evidence_submissions"] = _fetch_evidence_submissions(
-        cur,
-        agency_slug=row.get("slug"),
-        state_abbr=row.get("state"),
-        city_name=row.get("city"),
-    )
-    radar_rows = []
-    try:
-        cur.execute(
-            """
-            SELECT id, event_key, agency_slug, city, county, state, jurisdiction_name,
-                   vendor, event_status, title, summary, published_at, source_label,
-                   source_url, source_type
-            FROM municipal_radar_events
-            WHERE agency_slug = %s
-               OR (state = %s AND city IS NOT NULL AND %s IS NOT NULL AND lower(city) = lower(%s))
-            ORDER BY published_at DESC NULLS LAST, id DESC
-            LIMIT 10
-            """,
-            (row.get("slug"), row.get("state"), row.get("city"), row.get("city")),
-        )
-        radar_rows = cur.fetchall()
-    except Exception:
-        db.rollback()
+    result["evidence_submissions"] = evidence_submissions
     result["radar_events"] = radar_rows
     return result
 
