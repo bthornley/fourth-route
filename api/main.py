@@ -18,6 +18,7 @@ import psycopg2
 import psycopg2.extras
 from fastapi import FastAPI, HTTPException, Depends, Query, Header, BackgroundTasks, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, field_validator
 
 from routing import find_privacy_route, get_standard_route, valhalla_status
@@ -86,10 +87,19 @@ def _ensure_lane_a_tables(conn) -> None:
                 radius_m integer,
                 incident_date text,
                 notes text,
+                unsubscribe_token text DEFAULT replace(gen_random_uuid()::text, '-', ''),
                 created_at timestamptz NOT NULL DEFAULT now()
             );
+            ALTER TABLE legal_monitor_requests
+                ADD COLUMN IF NOT EXISTS unsubscribe_token text DEFAULT replace(gen_random_uuid()::text, '-', '');
+            UPDATE legal_monitor_requests
+            SET unsubscribe_token = replace(gen_random_uuid()::text, '-', '')
+            WHERE unsubscribe_token IS NULL;
             CREATE INDEX IF NOT EXISTS idx_legal_monitor_kind_slug
                 ON legal_monitor_requests (request_kind, target_slug);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_legal_monitor_unsub_token
+                ON legal_monitor_requests (unsubscribe_token)
+                WHERE unsubscribe_token IS NOT NULL;
 
             ALTER TABLE cameras ADD COLUMN IF NOT EXISTS verification_count integer NOT NULL DEFAULT 0;
             ALTER TABLE cameras ADD COLUMN IF NOT EXISTS removal_votes integer NOT NULL DEFAULT 0;
@@ -1955,6 +1965,38 @@ def lookup_evidence(req: EvidenceLookupRequest, db=Depends(get_db)):
     }
 
 
+def _send_resend_email(
+    to_addrs: list[str],
+    subject: str,
+    email_text: str,
+    unsubscribe_url: str | None = None,
+) -> None:
+    """Best-effort transactional email via Resend with optional RFC 8058 unsubscribe headers."""
+    resend_key = os.getenv("RESEND_API_KEY")
+    if not resend_key or not to_addrs:
+        return
+    payload: dict = {
+        "from": "Fourth Route Alerts <alerts@fourthroute.org>",
+        "to": to_addrs,
+        "subject": subject,
+        "text": email_text,
+    }
+    if unsubscribe_url:
+        payload["headers"] = {
+            "List-Unsubscribe": f"<{unsubscribe_url}>",
+            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+        }
+    try:
+        requests.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=5,
+        )
+    except Exception as e:
+        log.warning(f"Failed to send email via Resend: {e}")
+
+
 def _send_admin_alert(subject: str, webhook_text: str, email_text: str) -> None:
     """Dispatch best-effort notification via Webhook and/or Resend if configured."""
     webhook_url = os.getenv("ALERT_WEBHOOK_URL")
@@ -1964,23 +2006,8 @@ def _send_admin_alert(subject: str, webhook_text: str, email_text: str) -> None:
         except Exception as e:
             log.warning(f"Failed to post alert webhook: {e}")
 
-    resend_key = os.getenv("RESEND_API_KEY")
     alert_email = os.getenv("ALERT_EMAIL", "bthornley@gmail.com")
-    if resend_key:
-        try:
-            requests.post(
-                "https://api.resend.com/emails",
-                headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
-                json={
-                    "from": "Fourth Route Alerts <alerts@fourthroute.org>",
-                    "to": [alert_email],
-                    "subject": subject,
-                    "text": email_text,
-                },
-                timeout=5,
-            )
-        except Exception as e:
-            log.warning(f"Failed to send email via Resend: {e}")
+    _send_resend_email([alert_email], subject, email_text)
 
 
 def _notify_new_camera_report(
@@ -2058,7 +2085,7 @@ def submit_pro_interest(req: ProInterestRequest, background_tasks: BackgroundTas
                 target_slug, target_label, lat, lon, radius_m, incident_date, notes
             )
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            RETURNING id
+            RETURNING id, unsubscribe_token
             """,
             (
                 req.email,
@@ -2074,8 +2101,29 @@ def submit_pro_interest(req: ProInterestRequest, background_tasks: BackgroundTas
                 req.notes,
             ),
         )
-        new_id = cur.fetchone()["id"]
+        row = cur.fetchone()
+        new_id = row["id"]
+        unsub_token = row["unsubscribe_token"]
     db.commit()
+
+    api_base = os.getenv("PUBLIC_API_URL", "https://fourth-route-production.up.railway.app").rstrip("/")
+    unsub_url = f"{api_base}/pro/unsubscribe?token={unsub_token}"
+    target_desc = req.target_label or req.target_slug or "your selected corridor"
+
+    background_tasks.add_task(
+        _send_resend_email,
+        [req.email],
+        f"Fourth Route Alert Subscription Confirmed: {target_desc}",
+        (
+            f"You're subscribed to Fourth Route alerts for {target_desc}.\n\n"
+            f"We'll email this address only when tracked police/retail transparency portals, "
+            f"retention policies, or corridor flags change — or for Pro Beta access if requested.\n\n"
+            f"—\n"
+            f"Fourth Route · https://www.fourthroute.org\n"
+            f"Unsubscribe & permanently delete your email: {unsub_url}"
+        ),
+        unsub_url,
+    )
 
     background_tasks.add_task(
         _send_admin_alert,
@@ -2097,8 +2145,70 @@ def submit_pro_interest(req: ProInterestRequest, background_tasks: BackgroundTas
     return {
         "id": new_id,
         "status": "registered",
+        "unsubscribe_url": unsub_url,
         "message": "Registered! We will notify you on policy/camera changes and Pro batch access.",
     }
+
+
+def _unsubscribe_html(title: str, body: str) -> str:
+    return (
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        f"<title>{title} — Fourth Route</title></head>"
+        "<body style='margin:0;background:#0d0d1e;color:#e2e8f0;"
+        "font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;"
+        "display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px'>"
+        "<div style='max-width:460px;background:#13132b;border:1px solid #2d2d55;"
+        "border-radius:14px;padding:28px;text-align:center'>"
+        f"<h1 style='margin:0 0 10px;font-size:20px;color:#4ade80'>{title}</h1>"
+        f"<p style='margin:0 0 20px;font-size:14px;line-height:1.5;color:#cbd5e1'>{body}</p>"
+        "<a href='https://www.fourthroute.org/portals' "
+        "style='display:inline-block;padding:10px 18px;border-radius:8px;"
+        "background:#4ade80;color:#052e16;font-weight:700;font-size:13px;text-decoration:none'>"
+        "Return to Fourth Route →</a></div></body></html>"
+    )
+
+
+@app.api_route("/pro/unsubscribe", methods=["GET", "POST"], response_class=HTMLResponse, tags=["Agencies"])
+async def unsubscribe_pro_alerts(request: Request, token: str = Query("", max_length=128), db=Depends(get_db)):
+    """One-click RFC 8058 unsubscribe that permanently deletes subscriber rows for that email."""
+    tok = (token or "").strip()
+    if not tok and request.method == "POST":
+        try:
+            body_bytes = await request.body()
+            body_text = body_bytes.decode("utf-8", errors="ignore")
+            m = re.search(r"(?:^|&)token=([A-Za-z0-9-]+)", body_text)
+            if m:
+                tok = m.group(1)
+        except Exception:
+            tok = ""
+
+    if not re.fullmatch(r"[A-Za-z0-9-]{16,64}", tok):
+        return HTMLResponse(
+            _unsubscribe_html("Invalid Unsubscribe Link", "Please use the full unsubscribe link from your email."),
+            status_code=400,
+        )
+
+    with db.cursor() as cur:
+        cur.execute(
+            "SELECT email FROM legal_monitor_requests WHERE unsubscribe_token = %s LIMIT 1",
+            (tok,),
+        )
+        row = cur.fetchone()
+        if row and row.get("email"):
+            cur.execute(
+                "DELETE FROM legal_monitor_requests WHERE LOWER(TRIM(email)) = LOWER(TRIM(%s))",
+                (row["email"],),
+            )
+    db.commit()
+
+    return HTMLResponse(
+        _unsubscribe_html(
+            "✓ Unsubscribed",
+            "Your email address and watchlist subscriptions have been permanently deleted from Fourth Route.",
+        ),
+        status_code=200,
+    )
 
 
 VALID_EVIDENCE_RECORD_TYPES = {

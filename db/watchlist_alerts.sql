@@ -1,4 +1,15 @@
--- Track delivered watchlist alert digests so subscribers never receive duplicate diff notifications
+-- Track per-subscriber unsubscribe tokens (one-click deletion) and delivered alert digests
+
+ALTER TABLE legal_monitor_requests
+    ADD COLUMN IF NOT EXISTS unsubscribe_token text DEFAULT replace(gen_random_uuid()::text, '-', '');
+
+UPDATE legal_monitor_requests
+SET unsubscribe_token = replace(gen_random_uuid()::text, '-', '')
+WHERE unsubscribe_token IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_legal_monitor_unsub_token
+    ON legal_monitor_requests (unsubscribe_token)
+    WHERE unsubscribe_token IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS watchlist_alert_deliveries (
     id bigserial PRIMARY KEY,

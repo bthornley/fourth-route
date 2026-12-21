@@ -428,10 +428,20 @@ def dispatch_watchlist_alerts(cur, snapshot_date: dt.date) -> dict[str, int]:
     """Match newly detected diffs against `legal_monitor_requests` and deliver or queue email digests."""
     cur.execute(
         """
+        ALTER TABLE legal_monitor_requests
+            ADD COLUMN IF NOT EXISTS unsubscribe_token text DEFAULT replace(gen_random_uuid()::text, '-', '');
+        UPDATE legal_monitor_requests
+        SET unsubscribe_token = replace(gen_random_uuid()::text, '-', '')
+        WHERE unsubscribe_token IS NULL;
+        """
+    )
+    cur.execute(
+        """
         WITH matched AS (
             SELECT DISTINCT
                 r.id AS request_id,
                 r.email,
+                r.unsubscribe_token,
                 r.organization,
                 r.request_kind,
                 r.target_label,
@@ -485,11 +495,14 @@ def dispatch_watchlist_alerts(cur, snapshot_date: dt.date) -> dict[str, int]:
 
     resend_key = os.getenv("RESEND_API_KEY")
     webhook_url = os.getenv("ALERT_WEBHOOK_URL")
+    api_base = os.getenv("PUBLIC_API_URL", "https://fourth-route-production.up.railway.app").rstrip("/")
     deliveries: list[tuple] = []
     sent_cnt = 0
     queued_cnt = 0
 
     for recipient, items in grouped.items():
+        unsub_token = next((it.get("unsubscribe_token") for it in items if it.get("unsubscribe_token")), "")
+        unsub_url = f"{api_base}/pro/unsubscribe?token={unsub_token}" if unsub_token else ""
         lines = [
             f"Fourth Route Automated Watchlist Alert ({snapshot_date.isoformat()})",
             "",
@@ -507,6 +520,8 @@ def dispatch_watchlist_alerts(cur, snapshot_date: dt.date) -> dict[str, int]:
             "—",
             "Fourth Route · https://fourthroute.org · Informational records archive (not legal advice).",
         ])
+        if unsub_url:
+            lines.append(f"Unsubscribe & permanently delete your email from all alerts: {unsub_url}")
         body_text = "\n".join(lines)
         subject = (
             f"Fourth Route Watchlist Alert: {items[0]['agency_name']} "
@@ -517,16 +532,22 @@ def dispatch_watchlist_alerts(cur, snapshot_date: dt.date) -> dict[str, int]:
         channel = "none"
         if resend_key:
             channel = "resend"
+            payload: dict = {
+                "from": "Fourth Route Alerts <alerts@fourthroute.org>",
+                "to": [recipient],
+                "subject": subject,
+                "text": body_text,
+            }
+            if unsub_url:
+                payload["headers"] = {
+                    "List-Unsubscribe": f"<{unsub_url}>",
+                    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+                }
             try:
                 resp = requests.post(
                     "https://api.resend.com/emails",
                     headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
-                    json={
-                        "from": "Fourth Route Alerts <alerts@fourthroute.org>",
-                        "to": [recipient],
-                        "subject": subject,
-                        "text": body_text,
-                    },
+                    json=payload,
                     timeout=10,
                 )
                 status = "sent" if resp.ok else f"failed_{resp.status_code}"

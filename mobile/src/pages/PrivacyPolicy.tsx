@@ -13,14 +13,14 @@ export function PrivacyPolicy({ navigate }: Props) {
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         <Text style={styles.pageTitle}>Privacy Policy</Text>
-        <Text style={styles.updated}>Last updated: September 2026</Text>
+        <Text style={styles.updated}>Last updated: December 2026</Text>
 
         <Text style={styles.lead}>
-          Fourth Route is built specifically to protect your privacy. We do not collect, store, or share personal information about you. This policy explains exactly what data exists and where it goes.
+          Fourth Route is built specifically to protect your privacy. Core navigation, map browsing, and evidence lookups require no account and store no personal data. This policy explains exactly what data exists and where it goes.
         </Text>
 
         <Section title="What we do not collect">
-          <Body>Fourth Route does not collect or retain:</Body>
+          <Body>While routing or browsing Fourth Route, we never collect or retain:</Body>
           {[
             'Your name, email address, or any account information (no accounts exist)',
             'Your location history or ongoing GPS tracking',
@@ -66,16 +66,25 @@ export function PrivacyPolicy({ navigate }: Props) {
           </Body>
         </Section>
 
+        <Section title="Opt-in watchlist alerts & pro beta">
+          <Body>
+            If you voluntarily submit your email address on /portals or /evidence to monitor an agency policy or corridor change, we store that email and your selected alert criteria in PostgreSQL solely to deliver change-digest emails via Resend (from alerts@fourthroute.org).
+          </Body>
+          <Body>
+            Every confirmation and alert email includes a one-click unsubscribe link. Clicking it permanently deletes your email address and alert subscriptions from our database.
+          </Body>
+        </Section>
+
         <Section title="Third-party services">
           <Body>The app relies on the following third-party infrastructure:</Body>
           {[
             ['Vercel', 'Frontend hosting, edge CDN, and aggregate anonymous analytics — vercel.com/legal/privacy-policy'],
             ['Railway', 'API backend and Valhalla routing engine hosting — railway.app/legal/privacy'],
-            ['Supabase', 'Managed PostgreSQL / PostGIS database (stores public camera locations only) — supabase.com/privacy'],
+            ['Supabase', 'Managed PostgreSQL / PostGIS database (public cameras, agency portals, and opt-in alert subscriptions only) — supabase.com/privacy'],
             ['OpenFreeMap', 'Open-source vector map tiles and style hosting — openfreemap.org'],
             ['Nominatim / OpenStreetMap', 'Geocoding queries (proxied server-side via our API) — openstreetmap.org/privacy'],
             ['Web3Forms', 'Contact and feedback message delivery on the /contact page — web3forms.com/privacy'],
-            ['Resend', 'Optional administrative alert delivery for community camera reports — resend.com/privacy'],
+            ['Resend', 'Transactional delivery for opt-in watchlist alerts and admin camera-report notifications — resend.com/privacy'],
           ].map(([name, desc]) => (
             <View key={name as string} style={styles.thirdPartyRow}>
               <Text style={styles.thirdPartyName}>{name}</Text>
