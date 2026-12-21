@@ -13,7 +13,7 @@ import {
   haversineMeters,
   WakeLockController,
 } from '../services/copilot';
-import { PARTNERS, PARTNER_PROMO_CODE, KOFI_URL } from '../config/partners';
+import { PARTNERS, KOFI_URL } from '../config/partners';
 
 interface Props {
   result: CompareResult;
@@ -596,7 +596,7 @@ export function RouteInfoSheet({ result, vehicle, onClear, onOpenLockdown, onUse
             activeOpacity={0.75}
           >
             <Text style={styles.lockdownHeaderText}>
-              🛡️ Complete Your 4-Layer Commute Lockdown (Code: {PARTNER_PROMO_CODE}) →
+              🛡️ Complete Your 4-Layer Commute Lockdown (fourthroute.org/slnt) →
             </Text>
           </TouchableOpacity>
           <View style={styles.lockdownPillsRow}>
