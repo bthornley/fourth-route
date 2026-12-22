@@ -132,6 +132,7 @@ export default function App() {
   const [flyTo, setFlyTo] = useState<{ lng: number; lat: number; zoom: number; fitAll?: boolean } | undefined>(undefined);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
+  const [showMomentumHeat, setShowMomentumHeat] = useState(false);
   const [visibleCategories, setVisibleCategories] = useState<Record<CameraCategory, boolean>>({
     alpr: true,
     speed: true,
@@ -200,6 +201,7 @@ export default function App() {
             flyTo={flyTo}
             userLocation={userLocation}
             visibleCategories={visibleCategories}
+            showMomentumHeat={showMomentumHeat}
           />
         </View>
 
@@ -247,6 +249,13 @@ export default function App() {
           {/* Unified centered bottom dock: camera filter pills + footer links + sync badge */}
           {!result && (
           <View style={styles.bottomDock} pointerEvents="box-none">
+            {showMomentumHeat && (
+              <View style={styles.syncBadge}>
+                <Text style={[styles.syncBadgeText, { color: '#e2e8f0' }]}>
+                  🔴 Expanding · 🟡 Contested · 🟢 Council Pushback / Cancelled (tap dot for details)
+                </Text>
+              </View>
+            )}
             <View style={styles.cameraFilterRow}>
               {(
                 [
@@ -281,6 +290,25 @@ export default function App() {
                   </TouchableOpacity>
                 );
               })}
+              <TouchableOpacity
+                onPress={() => {
+                  const next = !showMomentumHeat;
+                  setShowMomentumHeat(next);
+                  try { track('momentum_heatmap_toggled', { active: next }); } catch {}
+                }}
+                activeOpacity={0.75}
+                style={[
+                  styles.cameraFilterPill,
+                  {
+                    borderColor: showMomentumHeat ? '#10b981' : '#334155',
+                    backgroundColor: showMomentumHeat ? 'rgba(16,185,129,0.24)' : 'rgba(13,13,30,0.82)',
+                  },
+                ]}
+              >
+                <Text style={[styles.cameraFilterText, !showMomentumHeat && { color: '#cbd5e1' }]}>
+                  🔥 Momentum Heat
+                </Text>
+              </TouchableOpacity>
             </View>
 
             <View style={styles.footer} pointerEvents="box-none">

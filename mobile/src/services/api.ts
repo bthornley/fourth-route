@@ -982,6 +982,41 @@ export async function submitEvidenceRecord(payload: {
   return res.json();
 }
 
+export interface MomentumHotspot {
+  city: string;
+  state: string;
+  agency_slug?: string | null;
+  agency_name: string;
+  lat: number;
+  lon: number;
+  expansion_score: number;
+  pushback_score: number;
+  intensity: number;
+  category: 'expansion' | 'pushback' | 'contested';
+  diffs_count: number;
+  radar_count: number;
+  latest_radar_status?: string | null;
+  foias_count: number;
+  lawsuits_count: number;
+  reasons: string[];
+}
+
+export interface MomentumHeatmapResponse {
+  summary: {
+    total: number;
+    expansion: number;
+    pushback: number;
+    contested: number;
+  };
+  hotspots: MomentumHotspot[];
+}
+
+export async function fetchMomentumHeatmap(): Promise<MomentumHeatmapResponse> {
+  const res = await fetch(`${API_BASE}/map/momentum`);
+  if (!res.ok) throw new Error(`Momentum heatmap fetch failed (${res.status})`);
+  return res.json();
+}
+
 export async function submitProInterest(
   payload: ProInterestPayload,
 ): Promise<{ id: number; status: string; message: string }> {

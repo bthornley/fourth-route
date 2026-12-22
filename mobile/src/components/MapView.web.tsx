@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { track } from '@vercel/analytics';
-import { Camera, CameraLocation, CameraOverviewCluster, CameraCategory, API_BASE, fetchCameraAgency, fetchCameraOverview, verifyCamera, CameraAgencyTransparency } from '../services/api';
+import { Camera, CameraLocation, CameraOverviewCluster, CameraCategory, API_BASE, fetchCameraAgency, fetchCameraOverview, fetchMomentumHeatmap, MomentumHotspot, verifyCamera, CameraAgencyTransparency } from '../services/api';
 import { classifySharingPartners, getVendorEcosystemNote } from '../utils/networkIntelligence';
 import { buildTicketContestPacket, downloadTextFile } from '../utils/defensePackets';
 
@@ -22,6 +22,7 @@ interface Props {
   flyTo?: { lng: number; lat: number; zoom: number; fitAll?: boolean };
   userLocation?: { lat: number; lon: number } | null;
   visibleCategories?: Record<CameraCategory, boolean>;
+  showMomentumHeat?: boolean;
 }
 
 const DEFAULT_CENTER: [number, number] = [-104.0, 40.0];
@@ -227,10 +228,12 @@ export function MapView({
   flyTo,
   userLocation,
   visibleCategories: controlledCategories,
+  showMomentumHeat = false,
 }: Props) {
   const mapContainer = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const hasTrackedBrowse = useRef(false);
+  const momentumLoadedRef = useRef(false);
   const [internalCategories] = useState<Record<CameraCategory, boolean>>({
     alpr: true,
     speed: true,
@@ -302,6 +305,189 @@ export function MapView({
 
       // Nationwide spatial-density clusters for continental zoom (maxzoom < DETAIL_ZOOM_THRESHOLD)
       m.addSource('cameras-overview', { type: 'geojson', data: emptyPoints() });
+
+      // Predictive Expansion vs. Pushback Momentum Heat Map layers
+      m.addSource('momentum-hotspots', { type: 'geojson', data: emptyPoints() });
+      m.addLayer({
+        id: 'momentum-heat-expansion',
+        type: 'heatmap',
+        source: 'momentum-hotspots',
+        layout: { visibility: 'none' },
+        paint: {
+          'heatmap-weight': ['interpolate', ['linear'], ['get', 'expansion_score'], 0, 0, 2, 0.45, 8, 1],
+          'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 2, 0.75, 8, 1.4],
+          'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 2, 18, 6, 30, 10, 42],
+          'heatmap-opacity': 0.65,
+          'heatmap-color': [
+            'interpolate', ['linear'], ['heatmap-density'],
+            0, 'rgba(239,68,68,0)',
+            0.25, 'rgba(249,115,22,0.35)',
+            0.6, 'rgba(239,68,68,0.65)',
+            1, 'rgba(185,28,28,0.9)',
+          ],
+        },
+      });
+      m.addLayer({
+        id: 'momentum-heat-pushback',
+        type: 'heatmap',
+        source: 'momentum-hotspots',
+        layout: { visibility: 'none' },
+        paint: {
+          'heatmap-weight': ['interpolate', ['linear'], ['get', 'pushback_score'], 0, 0, 2, 0.45, 10, 1],
+          'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 2, 0.85, 8, 1.5],
+          'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 2, 20, 6, 32, 10, 44],
+          'heatmap-opacity': 0.7,
+          'heatmap-color': [
+            'interpolate', ['linear'], ['heatmap-density'],
+            0, 'rgba(16,185,129,0)',
+            0.25, 'rgba(45,212,191,0.38)',
+            0.6, 'rgba(16,185,129,0.7)',
+            1, 'rgba(5,150,105,0.92)',
+          ],
+        },
+      });
+      m.addLayer({
+        id: 'momentum-dots',
+        type: 'circle',
+        source: 'momentum-hotspots',
+        layout: { visibility: 'none' },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['get', 'intensity'], 1, 4.5, 6, 7.5, 14, 11],
+          'circle-color': [
+            'match', ['get', 'category'],
+            'pushback', '#10b981',
+            'contested', '#f59e0b',
+            '#ef4444',
+          ],
+          'circle-stroke-width': 1.4,
+          'circle-stroke-color': '#0f172a',
+          'circle-opacity': 0.92,
+        },
+      });
+      m.on('click', 'momentum-dots', (e) => {
+        const feat = e.features?.[0];
+        if (!feat) return;
+        const coords = (feat.geometry as any).coordinates.slice();
+        const p: any = feat.properties || {};
+        let reasons: string[] = [];
+        try {
+          reasons = typeof p.reasons === 'string' ? JSON.parse(p.reasons) : (p.reasons || []);
+        } catch {}
+
+        const wrap = document.createElement('div');
+        wrap.style.fontFamily = 'system-ui, -apple-system, sans-serif';
+        wrap.style.minWidth = '230px';
+        wrap.style.maxWidth = '290px';
+        wrap.style.color = '#0f172a';
+
+        const hdr = document.createElement('div');
+        hdr.style.display = 'flex';
+        hdr.style.justifyContent = 'space-between';
+        hdr.style.alignItems = 'center';
+        hdr.style.gap = '6px';
+        hdr.style.marginBottom = '4px';
+
+        const titleEl = document.createElement('strong');
+        titleEl.style.fontSize = '13px';
+        titleEl.textContent = `${p.city || ''}, ${p.state || ''}`;
+        hdr.appendChild(titleEl);
+
+        const badge = document.createElement('span');
+        badge.style.fontSize = '9.5px';
+        badge.style.fontWeight = '800';
+        badge.style.padding = '2px 6px';
+        badge.style.borderRadius = '999px';
+        const cat = String(p.category || 'expansion');
+        if (cat === 'pushback') {
+          badge.style.background = '#ecfdf5';
+          badge.style.color = '#047857';
+          badge.textContent = '🟢 PUSHBACK';
+        } else if (cat === 'contested') {
+          badge.style.background = '#fffbeb';
+          badge.style.color = '#b45309';
+          badge.textContent = '🟡 CONTESTED';
+        } else {
+          badge.style.background = '#fef2f2';
+          badge.style.color = '#b91c1c';
+          badge.textContent = '🔴 EXPANDING';
+        }
+        hdr.appendChild(badge);
+        wrap.appendChild(hdr);
+
+        const stats = document.createElement('div');
+        stats.style.fontSize = '11px';
+        stats.style.color = '#475569';
+        stats.style.marginBottom = '6px';
+        stats.textContent = `Expansion ${p.expansion_score || 0} · Pushback ${p.pushback_score || 0} · Diffs ${p.diffs_count || 0} · Radar ${p.radar_count || 0} · FOIAs ${p.foias_count || 0}`;
+        wrap.appendChild(stats);
+
+        if (reasons.length > 0) {
+          const ul = document.createElement('div');
+          ul.style.background = '#f8fafc';
+          ul.style.border = '1px solid #e2e8f0';
+          ul.style.borderRadius = '6px';
+          ul.style.padding = '6px 8px';
+          ul.style.marginBottom = '7px';
+          ul.style.display = 'flex';
+          ul.style.flexDirection = 'column';
+          ul.style.gap = '4px';
+          reasons.slice(0, 3).forEach((r) => {
+            const li = document.createElement('div');
+            li.style.fontSize = '10.5px';
+            li.style.lineHeight = '1.35';
+            li.textContent = `• ${r}`;
+            ul.appendChild(li);
+          });
+          wrap.appendChild(ul);
+        }
+
+        const btnRow = document.createElement('div');
+        btnRow.style.display = 'flex';
+        btnRow.style.gap = '6px';
+        if (p.agency_slug) {
+          const portalLink = document.createElement('a');
+          portalLink.href = `/portals?agency=${encodeURIComponent(p.agency_slug)}`;
+          portalLink.style.flex = '1';
+          portalLink.style.textAlign = 'center';
+          portalLink.style.padding = '5px 7px';
+          portalLink.style.borderRadius = '5px';
+          portalLink.style.background = '#0f172a';
+          portalLink.style.color = '#93c5fd';
+          portalLink.style.fontSize = '10px';
+          portalLink.style.fontWeight = '700';
+          portalLink.style.textDecoration = 'none';
+          portalLink.textContent = '📊 Agency Dossier →';
+          portalLink.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            window.history.pushState(null, '', portalLink.getAttribute('href')!);
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          });
+          btnRow.appendChild(portalLink);
+        }
+        const evLink = document.createElement('a');
+        evLink.href = `/evidence?lat=${Number(coords[1]).toFixed(5)}&lon=${Number(coords[0]).toFixed(5)}`;
+        evLink.style.flex = '1';
+        evLink.style.textAlign = 'center';
+        evLink.style.padding = '5px 7px';
+        evLink.style.borderRadius = '5px';
+        evLink.style.background = '#1e1b4b';
+        evLink.style.color = '#c7d2fe';
+        evLink.style.fontSize = '10px';
+        evLink.style.fontWeight = '700';
+        evLink.style.textDecoration = 'none';
+        evLink.textContent = '🔎 Evidence Lookup →';
+        evLink.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          window.history.pushState(null, '', evLink.getAttribute('href')!);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        });
+        btnRow.appendChild(evLink);
+        wrap.appendChild(btnRow);
+
+        new maplibregl.Popup({ maxWidth: '300px' }).setLngLat(coords).setDOMContent(wrap).addTo(m);
+      });
+      m.on('mouseenter', 'momentum-dots', () => { m.getCanvas().style.cursor = 'pointer'; });
+      m.on('mouseleave', 'momentum-dots', () => { m.getCanvas().style.cursor = ''; });
       m.addLayer({
         id: 'cameras-overview-glow',
         type: 'circle',
@@ -1317,6 +1503,37 @@ export function MapView({
     } catch {}
   }, [visibleCategories]);
 
+  // ── Toggle Predictive Expansion vs. Pushback Momentum Heat Map ─────────────
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+
+    const applyToggle = () => {
+      const heatVis = showMomentumHeat ? 'visible' : 'none';
+      const camVis = showMomentumHeat ? 'none' : 'visible';
+      ['momentum-heat-expansion', 'momentum-heat-pushback', 'momentum-dots'].forEach(id => {
+        try { m.setLayoutProperty(id, 'visibility', heatVis); } catch {}
+      });
+      ['cameras-overview-glow', 'cameras-overview-dot'].forEach(id => {
+        try { m.setLayoutProperty(id, 'visibility', camVis); } catch {}
+      });
+      if (showMomentumHeat && !momentumLoadedRef.current) {
+        momentumLoadedRef.current = true;
+        fetchMomentumHeatmap()
+          .then((resp) => {
+            const src = m.getSource('momentum-hotspots') as maplibregl.GeoJSONSource | undefined;
+            if (src) src.setData(momentumToGeoJSON(resp.hotspots || []));
+          })
+          .catch(() => {
+            momentumLoadedRef.current = false;
+          });
+      }
+    };
+
+    if (m.isStyleLoaded()) applyToggle();
+    else m.once('load', applyToggle);
+  }, [showMomentumHeat]);
+
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
       <div
@@ -1334,6 +1551,30 @@ function overviewToGeoJSON(clusters: CameraOverviewCluster[]) {
       type: 'Feature' as const,
       geometry: { type: 'Point' as const, coordinates: [c.lon, c.lat] },
       properties: { count: c.count },
+    })),
+  };
+}
+function momentumToGeoJSON(hotspots: MomentumHotspot[]) {
+  return {
+    type: 'FeatureCollection' as const,
+    features: hotspots.map(h => ({
+      type: 'Feature' as const,
+      geometry: { type: 'Point' as const, coordinates: [h.lon, h.lat] },
+      properties: {
+        city: h.city,
+        state: h.state,
+        agency_slug: h.agency_slug || '',
+        agency_name: h.agency_name,
+        expansion_score: h.expansion_score,
+        pushback_score: h.pushback_score,
+        intensity: h.intensity,
+        category: h.category,
+        diffs_count: h.diffs_count,
+        radar_count: h.radar_count,
+        foias_count: h.foias_count,
+        lawsuits_count: h.lawsuits_count,
+        reasons: JSON.stringify(h.reasons || []),
+      },
     })),
   };
 }

@@ -412,6 +412,233 @@ def list_cameras(
 
 _OVERVIEW_CACHE: dict = {"ts": 0.0, "data": None}
 _OVERVIEW_TTL_S = 3600
+_MOMENTUM_CACHE: dict = {"ts": 0.0, "data": None}
+_MOMENTUM_TTL_S = 900
+_ABBR_TO_STATEFP = {
+    "AL": "01", "AK": "02", "AZ": "04", "AR": "05", "CA": "06", "CO": "08", "CT": "09", "DE": "10",
+    "DC": "11", "FL": "12", "GA": "13", "HI": "15", "ID": "16", "IL": "17", "IN": "18", "IA": "19",
+    "KS": "20", "KY": "21", "LA": "22", "ME": "23", "MD": "24", "MA": "25", "MI": "26", "MN": "27",
+    "MS": "28", "MO": "29", "MT": "30", "NE": "31", "NV": "32", "NH": "33", "NJ": "34", "NM": "35",
+    "NY": "36", "NC": "37", "ND": "38", "OH": "39", "OK": "40", "OR": "41", "PA": "42", "RI": "44",
+    "SC": "45", "SD": "46", "TN": "47", "TX": "48", "UT": "49", "VT": "50", "VA": "51", "WA": "53",
+    "WV": "54", "WI": "55", "WY": "56",
+}
+
+
+def _norm_jurisdiction_name(s: str | None) -> str:
+    if not s:
+        return ""
+    return re.sub(r"\s+(city|town|village|borough|county|parish)$", "", s.strip().lower()).strip()
+
+
+@app.get("/map/momentum", tags=["Agencies"])
+def map_momentum_heatmap(db=Depends(get_db)):
+    """Aggregate public expansion vs. council/legal pushback signals per jurisdiction for heat-map rendering."""
+    now = time.monotonic()
+    if _MOMENTUM_CACHE["data"] is not None and (now - _MOMENTUM_CACHE["ts"]) < _MOMENTUM_TTL_S:
+        return _MOMENTUM_CACHE["data"]
+
+    with db.cursor() as cur:
+        cur.execute(
+            """
+            SELECT d.slug, d.agency_name, COALESCE(d.state, p.state) AS state,
+                   p.city, p.county, d.change_type, d.delta_numeric, d.new_value, d.summary
+            FROM agency_portal_diffs d
+            LEFT JOIN agency_portals p ON p.slug = d.slug
+            """
+        )
+        diffs = cur.fetchall()
+        cur.execute(
+            """
+            SELECT agency_slug, city, county, state, jurisdiction_name, event_status, title
+            FROM municipal_radar_events
+            """
+        )
+        radars = cur.fetchall()
+        cur.execute(
+            """
+            SELECT agency_slug, city, state, COUNT(*)::int AS cnt
+            FROM agency_court_cases
+            WHERE state IS NOT NULL AND (city IS NOT NULL OR agency_slug IS NOT NULL)
+            GROUP BY agency_slug, city, state
+            """
+        )
+        cases = cur.fetchall()
+        cur.execute(
+            """
+            SELECT agency_slug, city, state, COUNT(*)::int AS cnt
+            FROM agency_foia_requests
+            WHERE state IS NOT NULL AND (city IS NOT NULL OR agency_slug IS NOT NULL)
+            GROUP BY agency_slug, city, state
+            """
+        )
+        foias = cur.fetchall()
+        cur.execute(
+            "SELECT slug, agency_name, city, county, state FROM agency_portals WHERE city IS NOT NULL OR county IS NOT NULL"
+        )
+        portal_meta = {r["slug"]: r for r in cur.fetchall()}
+
+        names = set()
+        for rows in (diffs, radars, cases, foias):
+            for r in rows:
+                pm = portal_meta.get(r.get("agency_slug") or r.get("slug") or "")
+                c = r.get("city") or (pm["city"] if pm else None)
+                cty = r.get("county") or (pm["county"] if pm else None)
+                if c:
+                    names.add(_norm_jurisdiction_name(c))
+                if cty:
+                    names.add(_norm_jurisdiction_name(cty))
+        name_list = [n for n in names if n]
+
+        places: dict[tuple[str, str], tuple[float, float]] = {}
+        counties: dict[tuple[str, str], tuple[float, float]] = {}
+        if name_list:
+            cur.execute(
+                """
+                SELECT statefp, lower(name) AS lname,
+                       ROUND(ST_Y(ST_Centroid(geom))::numeric, 4)::float AS lat,
+                       ROUND(ST_X(ST_Centroid(geom))::numeric, 4)::float AS lon
+                FROM jurisdiction_place
+                WHERE lower(name) = ANY(%s)
+                """,
+                (name_list,),
+            )
+            places = {(r["statefp"], _norm_jurisdiction_name(r["lname"])): (r["lat"], r["lon"]) for r in cur.fetchall()}
+            cur.execute(
+                """
+                SELECT statefp, lower(name) AS lname,
+                       ROUND(ST_Y(ST_Centroid(geom))::numeric, 4)::float AS lat,
+                       ROUND(ST_X(ST_Centroid(geom))::numeric, 4)::float AS lon
+                FROM jurisdiction_county
+                WHERE lower(name) = ANY(%s)
+                """,
+                (name_list,),
+            )
+            counties = {(r["statefp"], _norm_jurisdiction_name(r["lname"])): (r["lat"], r["lon"]) for r in cur.fetchall()}
+
+    buckets: dict[tuple[str, str], dict] = {}
+
+    def get_bucket(slug, city, county, state, label):
+        pm = portal_meta.get(slug or "")
+        st = (state or (pm["state"] if pm else "") or "").upper()
+        cty = city or (pm["city"] if pm else None)
+        cnty = county or (pm["county"] if pm else None)
+        fp = _ABBR_TO_STATEFP.get(st)
+        coords = places.get((fp, _norm_jurisdiction_name(cty))) if (fp and cty) else None
+        if not coords and fp and cnty:
+            coords = counties.get((fp, _norm_jurisdiction_name(cnty)))
+        if not coords or not st:
+            return None
+        key = (st, _norm_jurisdiction_name(cty or cnty))
+        if key not in buckets:
+            buckets[key] = {
+                "city": cty or cnty,
+                "state": st,
+                "agency_slug": slug,
+                "agency_name": label or (pm["agency_name"] if pm else None) or f"{cty or cnty}, {st}",
+                "lat": coords[0],
+                "lon": coords[1],
+                "expansion_score": 0,
+                "pushback_score": 0,
+                "diffs_count": 0,
+                "radar_count": 0,
+                "latest_radar_status": None,
+                "foias_count": 0,
+                "lawsuits_count": 0,
+                "reasons": [],
+            }
+        elif slug and not buckets[key].get("agency_slug"):
+            buckets[key]["agency_slug"] = slug
+        return buckets[key]
+
+    for d in diffs:
+        b = get_bucket(d["slug"], d["city"], d["county"], d["state"], d["agency_name"])
+        if not b:
+            continue
+        b["diffs_count"] += 1
+        ct = d["change_type"]
+        delta = d.get("delta_numeric") or 0
+        if ct in ("sharing_spike", "new_portal"):
+            b["expansion_score"] += 2 if ct == "sharing_spike" else 1
+        elif ct == "cameras_changed":
+            if delta >= 0:
+                b["expansion_score"] += 2
+            else:
+                b["pushback_score"] += 2
+        elif ct == "retention_changed":
+            if delta >= 0:
+                b["expansion_score"] += 2
+            else:
+                b["pushback_score"] += 1
+        elif ct == "audit_changed":
+            if str(d.get("new_value") or "").lower() in ("false", "hidden", "0"):
+                b["expansion_score"] += 2
+            else:
+                b["pushback_score"] += 1
+        if len(b["reasons"]) < 3 and d.get("summary"):
+            b["reasons"].append(d["summary"][:100])
+
+    for r in radars:
+        b = get_bucket(r["agency_slug"], r["city"], r["county"], r["state"], r["jurisdiction_name"])
+        if not b:
+            continue
+        b["radar_count"] += 1
+        st_r = r["event_status"]
+        b["latest_radar_status"] = st_r
+        if st_r == "terminated":
+            b["pushback_score"] += 5
+        elif st_r == "paused":
+            b["pushback_score"] += 4
+        elif st_r == "pending_vote":
+            b["pushback_score"] += 3
+        elif st_r == "approved":
+            b["expansion_score"] += 3
+        if r.get("title"):
+            tag = f"[{st_r.upper()}] {r['title'][:90]}"
+            b["reasons"] = [tag, *b["reasons"]][:3]
+
+    for c in cases:
+        b = get_bucket(c["agency_slug"], c["city"], None, c["state"], None)
+        if not b:
+            continue
+        b["lawsuits_count"] += c["cnt"]
+        b["pushback_score"] += min(c["cnt"] * 3, 9)
+        if len(b["reasons"]) < 3:
+            b["reasons"].append(f"{c['cnt']} tracked federal court docket(s)")
+
+    for f in foias:
+        b = get_bucket(f["agency_slug"], f["city"], None, f["state"], None)
+        if not b:
+            continue
+        b["foias_count"] += f["cnt"]
+        b["pushback_score"] += min(f["cnt"], 4)
+        if len(b["reasons"]) < 3:
+            b["reasons"].append(f"{f['cnt']} MuckRock FOIA filing(s)")
+
+    hotspots = []
+    counts = {"expansion": 0, "pushback": 0, "contested": 0}
+    for it in buckets.values():
+        exp, pb = it["expansion_score"], it["pushback_score"]
+        it["intensity"] = exp + pb
+        if it["intensity"] <= 0:
+            continue
+        if exp >= 2 and pb >= 2:
+            it["category"] = "contested"
+        elif pb > exp:
+            it["category"] = "pushback"
+        else:
+            it["category"] = "expansion"
+        counts[it["category"]] += 1
+        hotspots.append(it)
+
+    hotspots.sort(key=lambda x: x["intensity"], reverse=True)
+    payload = {
+        "summary": {"total": len(hotspots), **counts},
+        "hotspots": hotspots,
+    }
+    _MOMENTUM_CACHE["data"] = payload
+    _MOMENTUM_CACHE["ts"] = now
+    return payload
 
 
 @app.get("/cameras/overview", response_model=list[CameraOverviewCluster], tags=["Cameras"])
