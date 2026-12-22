@@ -459,6 +459,14 @@ def dispatch_watchlist_alerts(cur, snapshot_date: dt.date) -> dict[str, int]:
               AND (
                 (r.request_kind = 'agency_alert' AND r.target_slug = d.slug)
                 OR (
+                  r.request_kind = 'state_alert'
+                  AND (
+                    UPPER(TRIM(COALESCE(r.target_slug, 'ALL'))) = 'ALL'
+                    OR UPPER(TRIM(r.target_slug)) = UPPER(TRIM(d.state))
+                  )
+                  AND d.severity IN ('high', 'medium')
+                )
+                OR (
                   r.request_kind = 'corridor_alert'
                   AND r.lat IS NOT NULL AND r.lon IS NOT NULL
                   AND EXISTS (

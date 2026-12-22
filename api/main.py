@@ -2058,7 +2058,7 @@ class ProInterestRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=200)
     organization: str | None = Field(default=None, max_length=200)
     role_type: str | None = Field(default="defense_counsel", max_length=64)
-    request_kind: str = Field(..., pattern="^(agency_alert|corridor_alert|pro_batch_api)$")
+    request_kind: str = Field(..., pattern="^(agency_alert|corridor_alert|state_alert|pro_batch_api)$")
     target_slug: str | None = Field(default=None, max_length=160)
     target_label: str | None = Field(default=None, max_length=240)
     lat: float | None = Field(default=None, ge=-90, le=90)

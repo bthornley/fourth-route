@@ -11,7 +11,7 @@ import { track } from '@vercel/analytics';
 import { submitProInterest } from '../services/api';
 
 interface Props {
-  requestKind: 'agency_alert' | 'corridor_alert' | 'pro_batch_api';
+  requestKind: 'agency_alert' | 'corridor_alert' | 'state_alert' | 'pro_batch_api';
   targetSlug?: string;
   targetLabel?: string;
   lat?: number;
@@ -47,7 +47,7 @@ export function ProMonitorForm({
   const [email, setEmail] = useState('');
   const [org, setOrg] = useState('');
   const [role, setRole] = useState('defense_counsel');
-  const [kind, setKind] = useState<'agency_alert' | 'corridor_alert' | 'pro_batch_api'>(requestKind);
+  const [kind, setKind] = useState<'agency_alert' | 'corridor_alert' | 'state_alert' | 'pro_batch_api'>(requestKind);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [doneMsg, setDoneMsg] = useState<string | null>(null);
@@ -110,7 +110,15 @@ export function ProMonitorForm({
             <>
               <View style={styles.chipRow}>
                 {[
-                  { key: requestKind === 'agency_alert' ? 'agency_alert' : 'corridor_alert', label: requestKind === 'agency_alert' ? 'Agency Change Alerts' : 'Corridor Camera Alerts' },
+                  {
+                    key: requestKind === 'pro_batch_api' ? 'agency_alert' : requestKind,
+                    label:
+                      requestKind === 'agency_alert'
+                        ? 'Agency Change Alerts'
+                        : requestKind === 'state_alert'
+                          ? `${targetSlug && targetSlug !== 'ALL' ? targetSlug : 'All States'} High-Severity Alerts`
+                          : 'Corridor Camera Alerts',
+                  },
                   { key: 'pro_batch_api', label: 'Pro Multi-Stop Batch / API Beta' },
                 ].map(opt => (
                   <TouchableOpacity

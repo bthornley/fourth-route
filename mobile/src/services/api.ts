@@ -876,7 +876,7 @@ export interface ProInterestPayload {
   email: string;
   organization?: string;
   role_type?: string;
-  request_kind: 'agency_alert' | 'corridor_alert' | 'pro_batch_api';
+  request_kind: 'agency_alert' | 'corridor_alert' | 'state_alert' | 'pro_batch_api';
   target_slug?: string;
   target_label?: string;
   lat?: number;

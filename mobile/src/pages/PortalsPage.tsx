@@ -621,6 +621,24 @@ export function PortalsPage({ navigate, navSearch }: Props) {
           </TouchableOpacity>
         </View>
 
+        <View style={{ marginBottom: 14 }}>
+          <ProMonitorForm
+            requestKind="state_alert"
+            targetSlug={stateFilter || 'ALL'}
+            targetLabel={stateFilter ? `${stateFilter} Police & Sheriff Portals` : 'All Tracked U.S. Portals'}
+            heading={
+              stateFilter
+                ? `🔔 Get Free ${stateFilter} Policy, Retention & SB 34 Change Alerts`
+                : '🔔 Get Weekly Police Transparency & Council Radar Alerts'
+            }
+            subheading={
+              stateFilter
+                ? `Instant email digest when ${stateFilter} departments increase retention, hide search logs, or spike sharing partners — 1-click unsubscribe anytime.`
+                : 'Free weekly digest for high/medium retention hikes, hidden search audits, and sharing spikes (filter by state below to narrow alerts, or join Pro Batch/API beta).'
+            }
+          />
+        </View>
+
         {activeTab === 'changes' ? (
           <View style={{ gap: 14 }}>
             <View style={styles.controlsCard}>
